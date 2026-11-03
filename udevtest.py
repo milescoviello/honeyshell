@@ -154,6 +154,31 @@ check("-q property gives bare KEY=VALUE lines",
       + r("readlink /sys/block/sda").split("devices/", 1)[-1])
 check("-q name gives the name", r("udevadm info -q name -n /dev/sda"), "sda")
 
+for name in ("sda1", "sda14", "sda15", "nvme0n1p1"):
+    info = r("udevadm info -q property -n /dev/" + name)
+    props = {line.partition("=")[0]: line.partition("=")[2]
+             for line in info.splitlines() if "=" in line}
+    dev = r("cat /sys/class/block/%s/dev" % name).split(":")
+    check(name + " type", props.get("DEVTYPE"), "partition")
+    check(name + " name", props.get("DEVNAME"), "/dev/" + name)
+    check(name + " major:minor", (props.get("MAJOR"), props.get("MINOR")), tuple(dev))
+    check(name + " path", props.get("DEVPATH"),
+          r("readlink /sys/class/block/" + name).replace("../../devices/", "/devices/", 1))
+    check(name + " partition UUID", props.get("ID_PART_ENTRY_UUID"), fakeshell.partuuid_of(name))
+    disk = fakeshell.PART_DISK[name]
+    check(name + " partition number", props.get("ID_PART_ENTRY_NUMBER"),
+          name[len(disk):].lstrip("p"))
+    check(name + " all query type", "T: partition" in
+          r("udevadm info -q all -n /dev/" + name), True)
+    check(name + " name query", r("udevadm info -q name -n /dev/" + name), name)
+    uuid, fstype, _, _, _ = fakeshell.device_info("/dev/" + name)
+    check(name + " filesystem UUID", props.get("ID_FS_UUID", ""), uuid)
+    check(name + " filesystem type", props.get("ID_FS_TYPE", ""), fstype)
+    check(name + " partuuid link", "/dev/disk/by-partuuid/" +
+          fakeshell.partuuid_of(name) in props.get("DEVLINKS", "").split(), True)
+    for link in props.get("DEVLINKS", "").split():
+        check(name + " link " + link, sh.fs.exists(link), True)
+
 check("an unknown device is refused",
       r("udevadm info -q all -n /dev/nope 2>&1"),
       'Unknown device "/dev/nope": No such device')

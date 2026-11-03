@@ -430,7 +430,23 @@ def t_list_timers_agrees_with_the_unit_files():
           sorted(tails))
 
 
-TESTS = [t_list_timers_agrees_with_the_unit_files,
+def t_system_running_and_state_filters():
+    s = shell()
+    eq("system running", s.cmd_systemctl(["is-system-running"]), ("running\n", 0))
+    for quiet in ("-q", "--quiet"):
+        eq("quiet system running " + quiet,
+           s.cmd_systemctl([quiet, "is-system-running"]), ("", 0))
+    for opt in ("--state=running", "--state running"):
+        rows = out(s, "systemctl list-units %s --no-legend" % opt).splitlines()
+        check("running filter " + opt, bool(rows) and
+              all(row.split()[3] == "running" for row in rows), str(rows))
+    rows = out(s, "systemctl list-units --state=waiting,mounted --no-legend").splitlines()
+    check("multiple states", {row.split()[3] for row in rows} ==
+          {"waiting", "mounted"}, str(rows))
+    eq("unknown state", out(s, "systemctl list-units --state=nonexistent --no-legend"), "")
+
+
+TESTS = [t_system_running_and_state_filters, t_list_timers_agrees_with_the_unit_files,
          t_no_unit_gets_a_second_suffix, t_services_are_unaffected,
          t_the_targets_a_booted_box_has_are_active,
          t_a_target_is_static_not_enabled, t_timers_and_sockets_are_active,

@@ -51198,7 +51198,7 @@ class Shell:
     def cmd_systemctl(self, a, stdin=""):
         # Option *values* are not unit names: `systemctl show -p MainPID ssh`
         # parsed "MainPID" as the unit and reported MainPID=0 for it.
-        args, skip, want_type = [], False, None
+        args, skip, want_type, want_states = [], False, None, set()
         for i, x in enumerate(a):
             if skip:
                 skip = False
@@ -51210,15 +51210,22 @@ class Shell:
                 # type was asked for.
                 if x in ("-t", "--type") and i + 1 < len(a):
                     want_type = a[i + 1]
+                if x == "--state" and i + 1 < len(a):
+                    want_states.update(a[i + 1].split(","))
                 skip = True
                 continue
             if x.startswith("--type="):
                 want_type = x.split("=", 1)[1]
                 continue
+            if x.startswith("--state="):
+                want_states.update(x.split("=", 1)[1].split(","))
+                continue
             if x.startswith("-"):
                 continue
             args.append(x)
         verb = args[0] if args else "list-units"
+        if verb == "is-system-running":
+            return ("" if "--quiet" in a or "-q" in a else "running\n"), 0
         unit_suffix = ".service"
         if len(args) > 1:
             unit, unit_suffix = self._unit_split(args[1])
@@ -51994,7 +52001,7 @@ class Shell:
             rows += ["", "%d unit files listed." % len(shown)]
             return "\n".join(rows) + "\n", 0
         if verb == "list-units":
-            failed_only = "--failed" in a or "--state=failed" in a
+            failed_only = "--failed" in a
             if failed_only:
                 return ("  UNIT LOAD ACTIVE SUB DESCRIPTION\n\n"
                         "0 loaded units listed.\n"), 0
@@ -52024,10 +52031,12 @@ class Shell:
                 desc = _desc_of(name)
                 if not _active(name):
                     continue
-                shown += 1
                 sub = {"target": "active", "timer": "waiting",
                        "socket": "listening", "mount": "mounted"}.get(
                            kind, "running")
+                if want_states and not want_states.intersection(("loaded", "active", sub)):
+                    continue
+                shown += 1
                 rows.append("%-24s loaded active %-7s %s"
                             % (full_name, sub, desc))
             if "--no-legend" in a or "--plain" in a:
@@ -56955,18 +56964,18 @@ class Shell:
 
         Returns None when there is no such block device.
         """
-        node = self.fs.nodes.get("/sys/block/%s" % name)
+        node = self.fs.nodes.get("/sys/class/block/%s" % name)
         link = getattr(node, "link", None) if node is not None else None
         if not link:
             return None
-        # /sys/block/sda is a relative symlink into /sys/devices; udevadm
+        # /sys/class/block entries are relative symlinks into /sys/devices; udevadm
         # prints the absolute device path, and it is this box's own -- our
         # sda hangs off 0000:00:05.0 directly where the guest's has a
         # bridge in between, so copying the guest's string would have
         # described a machine this is not.
         devpath = ("/devices/" + link.split("devices/", 1)[-1]
                    if "devices/" in link else link)
-        major_minor = (self.fs.read("/sys/block/%s/dev" % name)
+        major_minor = (self.fs.read("/sys/class/block/%s/dev" % name)
                        or b"8:0\n").decode().strip()
         major, _, minor = major_minor.partition(":")
         is_rom = name.startswith("sr")
@@ -56974,15 +56983,17 @@ class Shell:
         # DISKSEQ is the kernel's per-device counter, the same one
         # /sys/block/<dev>/diskseq holds; it was "1 for sda, 2 for
         # anything else", which gave a third device the CD-ROM's.
-        seq = (self.fs.read("/sys/block/%s/diskseq" % name)
+        disk = PART_DISK.get(name, name)
+        is_partition = disk != name
+        seq = (self.fs.read("/sys/block/%s/diskseq" % disk)
                or b"1\n").decode().strip()
         if is_nvme:
             # An NVMe is not on the SCSI bus. Every identity field below
             # was a SCSI one, so the shard drive announced itself as
             # ID_BUS=scsi, ID_MODEL=QEMU_HARDDISK and -- worse -- carried
             # the *root* disk's ID_PATH and partition table UUID.
-            model = _DISK_MODEL.get(name, NVME_MODEL).replace(" ", "_")
-            short = _DISK_SERIAL.get(name, NVME_SERIAL)
+            model = _DISK_MODEL.get(disk, NVME_MODEL).replace(" ", "_")
+            short = _DISK_SERIAL.get(disk, NVME_SERIAL)
             serial = "%s_%s" % (model, short)
             idpath = "pci-%s-nvme-1" % _nvme_pci_slot()
             links = ["disk/by-path/" + idpath, "disk/by-diskseq/" + seq,
@@ -56997,16 +57008,16 @@ class Shell:
                      "disk/by-id/scsi-" + serial]
         prop = [
             ("DEVPATH", devpath), ("DEVNAME", "/dev/" + name),
-            ("DEVTYPE", "disk"), ("DISKSEQ", seq),
+            ("DEVTYPE", "partition" if is_partition else "disk"), ("DISKSEQ", seq),
             ("MAJOR", major), ("MINOR", minor), ("SUBSYSTEM", "block"),
             ("USEC_INITIALIZED", "698138"),
         ]
         if is_nvme:
             prop += [
-                ("ID_MODEL", _DISK_MODEL.get(name, NVME_MODEL)),
+                ("ID_MODEL", _DISK_MODEL.get(disk, NVME_MODEL)),
                 ("ID_REVISION", "5CV10302"),
                 ("ID_SERIAL", serial),
-                ("ID_SERIAL_SHORT", _DISK_SERIAL.get(name, NVME_SERIAL)),
+                ("ID_SERIAL_SHORT", _DISK_SERIAL.get(disk, NVME_SERIAL)),
                 ("ID_WWN", "eui.01000000000000008ce38e0500000001"),
                 ("ID_BUS", "nvme"), ("ID_PATH", idpath),
                 ("ID_PATH_TAG", idpath.replace(":", "_").replace(".", "_")),
@@ -57026,7 +57037,7 @@ class Shell:
                 ("ID_BUS", "scsi"), ("ID_PATH", idpath),
                 ("ID_PATH_TAG", idpath.replace(":", "_").replace(".", "_")),
             ]
-        if not is_rom:
+        if not is_rom and not is_partition:
             # gpt, because the layout says so unambiguously: sda14 is a
             # BIOS boot partition and sda15 an ESP, which is the Debian
             # cloud image's GPT arrangement and not something an MBR can
@@ -57037,8 +57048,22 @@ class Shell:
             # Per disk. This was DISK_PTUUID for every device, so the
             # second drive reported the first one's partition table.
             prop += [("ID_PART_TABLE_UUID",
-                      DISK_PTUUIDS.get(name, DISK_PTUUID)),
+                      DISK_PTUUIDS.get(disk, DISK_PTUUID)),
                      ("ID_PART_TABLE_TYPE", "gpt")]
+        if is_partition:
+            uuid, fstype, ver, label, partuuid = device_info("/dev/" + name)
+            number = name[len(disk):].lstrip("p")
+            prop += [("ID_PART_ENTRY_UUID", partuuid),
+                     ("ID_PART_ENTRY_TYPE", parttype_of(name)[0]),
+                     ("ID_PART_ENTRY_NUMBER", number)]
+            links = ["disk/by-partuuid/" + partuuid]
+            if uuid:
+                prop += [("ID_FS_UUID", uuid), ("ID_FS_TYPE", fstype),
+                         ("ID_FS_VERSION", ver)]
+                links.append("disk/by-uuid/" + uuid)
+            if label:
+                prop.append(("ID_FS_LABEL", label))
+                links.append("disk/by-label/" + label)
         prop += [("DEVLINKS", " ".join("/dev/" + x for x in links)),
                  ("TAGS", ":systemd:"), ("CURRENT_TAGS", ":systemd:")]
         if "-q" in args or "--query" in args:
@@ -57055,7 +57080,8 @@ class Shell:
             if q == "symlink":
                 return " ".join(links) + "\n"
         rows = ["P: " + devpath, "M: " + name, "J: b%s:%s" % (major, minor),
-                "U: block", "T: %s" % ("rom" if is_rom else "disk"),
+                "U: block", "T: %s" % ("partition" if is_partition else
+                                       "rom" if is_rom else "disk"),
                 "D: b %s:%s" % (major, minor), "N: " + name, "L: 0"]
         rows += ["S: " + x for x in links]
         rows += ["Q: " + seq]
