@@ -43,5 +43,7 @@ jobs:
           awk --version | head -1
           bash --version | head -1
           cat /etc/debian_version
+      - name: Verify test runner discovery
+        run: python3 tests/check_runner.py
       - name: Run every suite
         run: ./run-suites.sh

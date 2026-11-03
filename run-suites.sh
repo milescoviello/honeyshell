@@ -15,6 +15,33 @@
 #   KNOWN_FAILURES= ./run-suites.sh
 : "${KNOWN_FAILURES=scripttest.py}"
 
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--list" ]; }; then
+  echo "usage: $0 [--list]" >&2
+  exit 2
+fi
+
+cd "$(dirname "$0")" || exit 1
+# Keep suite names as basenames for SERIAL, KNOWN_FAILURES and reports.
+# Check directory enumeration separately: globbing silently ignores read errors.
+if ! LIST=$(
+  cd tests && ls -1 . >/dev/null && {
+    shopt -s nullglob
+    set -o pipefail
+    files=()
+    for file in *test*.py detect.py probesuite.py; do
+      [ ! -f "$file" ] || files+=("$file")
+    done
+    [ "${#files[@]}" -gt 0 ] && printf '%s\n' "${files[@]}" | sort -u
+  }
+); then
+  echo "error: cannot discover suites in tests/ (missing, unreadable, or empty)" >&2
+  exit 1
+fi
+if [ "${1-}" = "--list" ]; then
+  printf '%s\n' "$LIST"
+  exit 0
+fi
+
 # Refuse to run twice at once: the first thing this does is delete
 # __pycache__ out from under anything already importing, and the differential
 # suites each build a temp tree that a concurrent run will race.
@@ -27,7 +54,6 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-cd "$(dirname "$0")" || exit 1
 rm -rf __pycache__
 # Concurrent interpreters writing the same .pyc is a race nobody needs, and a
 # suite that dies on a signal should say where rather than just "rc=139".
@@ -49,12 +75,11 @@ export WORK
 # Straight to a file, never through $(...): some suites print NUL bytes, and
 # bash drops those from a command substitution with a warning per suite.
 run_one() {
-  timeout 900 python3 -W ignore "$1" > "$WORK/$1.out" 2>&1
+  timeout 900 python3 -W ignore "tests/$1" > "$WORK/$1.out" 2>&1
   echo $? > "$WORK/$1.rc"
 }
 export -f run_one
 
-LIST=$(ls *test*.py detect.py probesuite.py 2>/dev/null | sort -u)
 ser=""; par=""
 for f in $LIST; do
   case " $(echo $SERIAL) " in

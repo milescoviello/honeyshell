@@ -10,10 +10,12 @@ see [design.md](design.md) for why.
 ./run-suites.sh                  # all of them; prints only failures
 JOBS=1 ./run-suites.sh           # one at a time
 KNOWN_FAILURES= ./run-suites.sh  # ...and do not tolerate the known one
-python3 -W ignore difftest.py    # just one
+python3 -W ignore tests/difftest.py  # just one, from the repository root
+./run-suites.sh --list               # list suites without running them
 ```
 
-`run-suites.sh` runs every `*test*.py` plus `detect.py` and `probesuite.py`,
+`run-suites.sh` runs every `*test*.py` plus `detect.py` and `probesuite.py`
+in `tests/`,
 gives each one a 900-second timeout, prints nothing for a suite that passes,
 and exits non-zero if any *unexpected* suite fails. The summary line at the
 end is `suites: N   unexpected failures: N   known: N   (pool width N)`.

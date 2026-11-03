@@ -4,9 +4,10 @@ Every suite and the single question it asks. Most are *differential*:
 they compare this emulator against real bash, real coreutils, or a real
 Debian host, rather than against an expectation written by hand.
 
-Run one:  `python3 -W ignore <suite>.py`
+Run one:  `python3 -W ignore tests/<suite>.py`
 
-Run all:  `./run-suites.sh`
+All suite files are in `tests/`; names below are relative to that directory.
+Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 
 - `agetest.py` -- Password aging: when does this account expire, and can it be changed?
 - `alttest.py` -- Does the box agree with itself about what `editor` actually runs?

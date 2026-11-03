@@ -95,12 +95,13 @@ every sweep, so treat them as the size of the thing rather than a constant.
 | `tzdb.py` | 536 | Timezone data |
 | `skeldb.py` | 29 | `/etc/skel` |
 
-`SUITES.md` lists all 237 suites and the one question each asks. It is
+`tests/` contains all 237 suites; `SUITES.md` lists the one question each asks. It is
 generated from the suites' own docstrings, so it cannot drift from them.
 
 ```sh
 ./run-suites.sh                  # all of them; prints only failures
-python3 -W ignore difftest.py    # just one
+python3 -W ignore tests/difftest.py  # just one
+./run-suites.sh --list               # list suites without running them
 ```
 
 ## Documentation
