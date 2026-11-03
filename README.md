@@ -1,16 +1,30 @@
-# honeyshell — a Debian 13 shell emulator, and the test suite that proves it
+# honeyshell
+
+A Debian 13 shell emulator for building believable honeypots. It simulates shell
+commands, a filesystem, processes, and system information in Python, and checks
+its behavior against real Debian tools.
 
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 [![suites: 237](https://img.shields.io/badge/suites-237-brightgreen.svg)](SUITES.md)
 [![known failures: 1](https://img.shields.io/badge/known%20failures-1-yellow.svg)](docs/testing.md#known-failures)
 
-A shell emulator faithful enough to put behind an SSH honeypot, with **237
-test suites** that check it against the real thing rather than against
-expectations written by hand.
+**This is a shell-emulation library, not a complete SSH honeypot.** You supply
+the network listener, authentication, logging, and isolation. See
+[embedding and deployment](docs/embedding.md) before exposing it to traffic.
 
-Nothing it runs is real. There is no subprocess, no `exec`, no shell. Every
-command is Python over an in-memory filesystem, so an attacker's `rm -rf /`
-rearranges a dictionary.
+## Quick start
+
+Clone the repository and run the emulator from its directory. Python 3.13 on
+Debian 13 is the tested reference environment; the example needs no listener.
+
+```sh
+git clone https://github.com/milescoviello/honeyshell.git
+cd honeyshell
+python3 -c 'import fakeshell; print(fakeshell.Shell().run("whoami"))'
+# root
+```
+
+Or use it from Python:
 
 ```python
 import fakeshell
@@ -19,16 +33,22 @@ sh = fakeshell.Shell()
 print(sh.run("uname -r"))
 # 6.12.101+deb13-cloud-amd64
 
-print(sh.run("df -h / | tail -1"))
-# /dev/sda1       1.8T  384G  1.3T  23% /
-
 sh.run("echo 'payload' > /tmp/x; chmod 4755 /tmp/x")
 print(sh.run("find /tmp -perm -4000 -type f"))
 # /tmp/x
 ```
 
+Commands operate on an in-memory simulated filesystem, not the host's shell;
+for example, an attacker's `rm -rf /` rearranges the simulated filesystem.
+This is not a substitute for isolating the listener and its host.
+
+## How it stays believable
+
 The commands an attacker reaches for first are the ones that describe the
 machine, and those are the ones that have to agree with each other:
+
+<details>
+<summary>See a longer example: simulated files and package installation</summary>
 
 ```python
 print(sh.run("file -b /bin/ls | cut -d, -f1-2"))
@@ -54,6 +74,7 @@ print(sh.run("lsof -p 1 | awk '{print $1, $4, $5, $NF}' | head -4"))
 print(sh.run("dpkg -l lsof | tail -1"))
 # ii  lsof           4.99.4+dfsg-2 amd64        utility to list open files
 ```
+</details>
 
 `file` reads the ELF header it is handed — class, machine, linkage, build id —
 rather than answering from the filename. `lsof` is absent until it is
@@ -70,13 +91,13 @@ it buys.
 
 | | |
 |---|---:|
-| Emulator | 60,213 lines |
-| Commands | 378 |
+| Emulator | 60,239 lines |
+| Command names | 394 |
 | Suites | 237 |
-| Test code | 68,907 lines |
+| Test code | 70,137 lines |
 
 Command count is `cmd_*` entry points on `Shell` — 378 `def cmd_`
-definitions, plus aliases such as `cmd_mawk = cmd_awk`; dispatch is
+definitions plus aliases such as `cmd_mawk = cmd_awk`, for 394 names total; dispatch is
 `getattr(self, "cmd_" + name.replace("-", "_"))`, so that attribute count is
 the set of names the shell answers to. Count it yourself with
 `len([a for a in dir(fakeshell.Shell) if a.startswith("cmd_")])`. Line counts
@@ -87,7 +108,7 @@ every sweep, so treat them as the size of the thing rather than a constant.
 
 | File | Lines | Job |
 |---|---:|---|
-| `fakeshell.py` | 60,213 | The emulator: the VFS, the shell language, and every command |
+| `fakeshell.py` | 60,239 | The emulator: the VFS, the shell language, and every command |
 | `awkemu.py` | 1,553 | awk — attackers pipe nearly everything through it |
 | `localedb.py` | 1,164 | Locale data, so `LC_ALL=` actually changes what commands print |
 | `sedemu.py` | 792 | sed |
