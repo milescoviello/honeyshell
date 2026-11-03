@@ -4,7 +4,31 @@ Each entry is a question the emulator used to answer inconsistently, and every
 fix is pinned by a suite. The full list of suites, one line each, is in
 [SUITES.md](SUITES.md).
 
-## Unreleased
+## v0.3.0 — 2026-11-03
+
+### Emulator fixes
+
+- **Systemd state probes agree.** `systemctl is-system-running` now reports a
+  state, and `systemctl list-units --state=...` filters the displayed units.
+- **Partition udev lookups work.** `udevadm info` now resolves the emulated
+  block partitions and reports their partition properties and device links.
+
+### Repository and testing
+
+- **Tests live in `tests/`.** The 237 suites moved out of the repository root;
+  direct suite invocations should now use `python3 tests/<suite>.py`. The
+  root-level `import fakeshell` API is unchanged.
+- **Suite discovery fails closed.** The runner refuses to report success if
+  the tests directory is missing, unreadable, or contains no suites. Use
+  `./run-suites.sh --list` to see what it will run.
+- **The README has a quick start** and states upfront that the emulator is a
+  library, not a complete SSH honeypot.
+- **Cross-command memory checks use a pinned snapshot.** This avoids a live
+  memory tick between `free` and `top` producing a false CI failure; the
+  emulator's normal dynamic memory behavior is unchanged.
+- **Known limitation:** `scripttest.py` still has three Python 3.13 traceback
+  formatting differences; the runner reports that suite as a known failure.
+  See [docs/testing.md](docs/testing.md#known-failures).
 
 - **`run-suites.sh` runs the suites in a pool.** Serially they took 64 minutes
   in CI. Suites whose assertions are about timing, load or scheduling still run

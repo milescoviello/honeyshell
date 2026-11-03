@@ -45,5 +45,7 @@ jobs:
           cat /etc/debian_version
       - name: Verify test runner discovery
         run: python3 tests/check_runner.py
+      - name: Verify memory snapshot across ticks
+        run: python3 tests/check_memory_snapshot.py
       - name: Run every suite
         run: ./run-suites.sh

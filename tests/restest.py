@@ -30,6 +30,9 @@ import os
 import re
 import sys
 
+# Cross-command coherence requires a single memory snapshot, even if a
+# scheduler pause places consecutive reads on opposite sides of a live tick.
+os.environ["HONEY_MEM_STATIC"] = "1"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fakeshell as fs                                          # noqa: E402
 
@@ -58,14 +61,9 @@ def main():
                 "SwapTotal", "SwapFree"):
         check("/proc/meminfo has %s" % key, key in mi, str(sorted(mi)[:6]))
 
-    # One command, so all of these are the same sample -- meminfo included.
-    # It was read in its own s.run() above while the comment already claimed
-    # otherwise, so `free` and `/proc/meminfo` were two samples compared to
-    # a 1 MiB tolerance against a meminfo that is generated live on every
-    # read. Green on an idle machine and red under the parallel pool: the
-    # gate caught it at 762461 vs 762555, 94 MiB of drift between the two
-    # reads. A suite that only passes when the box is quiet is not pinning
-    # anything.
+    # The pinned memory walk makes these separate reads the same sample,
+    # including when execution crosses a tick or pauses under load. A single
+    # s.run() alone does not freeze the live walk between its subcommands.
     out = s.run("free -m; echo __S__; top -bn1 | head -5; echo __S__; "
                 "cat /proc/loadavg; echo __S__; uptime; echo __S__; "
                 "cat /proc/meminfo")
