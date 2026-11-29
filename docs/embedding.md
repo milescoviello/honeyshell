@@ -140,7 +140,7 @@ the box can reach are yours to isolate.
 ## Before you deploy it
 
 - **The persona is generic here.** A plain hostname, an `example.net` FQDN, a
-  plausible but invented site — all of it sitting in constants at the top of
+  plausible but invented site — all of it in `persona.py`, beside
   `fakeshell.py`. If you deploy it unchanged, its fingerprint is the same as
   everybody else's who did. Change the hostname, the domain, the package set
   and the file tree.

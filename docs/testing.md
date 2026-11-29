@@ -1,7 +1,7 @@
 # Testing
 
-There is more test than implementation here: 92,939 lines across 344 suites
-against 93,678 lines of emulator. That ratio is the point, not an accident —
+There is more test than implementation here: 93,643 lines across 344 suites
+against 93,688 lines of emulator. That ratio is the point, not an accident —
 see [design.md](design.md) for why.
 
 ## Running them

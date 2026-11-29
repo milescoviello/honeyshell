@@ -2,7 +2,9 @@
 # Allow direct execution from any working directory.
 import sys as _suite_sys
 from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 r"""Does every binary on this box belong to a package?
 
 Forty-sixth coherence sweep. dpkg and the filesystem are two records of

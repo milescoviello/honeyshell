@@ -4,6 +4,20 @@ Each entry is a question the emulator used to answer inconsistently, and every
 fix is pinned by a suite. The full list of suites, one line each, is in
 [SUITES.md](SUITES.md).
 
+## v0.4.1 — 2026-11-28
+
+### Repository
+
+- **The root is two files.** `fakeshell.py` and `persona.py` stay where
+  `import fakeshell` finds them; the other modules moved to `lib/`, the
+  measured data and its archives to `data/`. `fakeshell` adds both to the
+  import path itself, so the API and the way you import it are unchanged.
+- **Two runnable examples.** `examples/try.py` gives you a prompt on the fake
+  box in your terminal, with nothing to install; `examples/ssh_server.py` is
+  a small paramiko SSH honeypot showing the wiring a listener needs.
+- **The README starts from zero:** what this is and who it is for, how to try
+  it, how it works, and how to put it behind SSH, before the detail.
+
 ## v0.4.0 — 2026-11-28
 
 Most of this release came from replaying sessions against a real Debian 13

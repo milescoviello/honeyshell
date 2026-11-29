@@ -13,6 +13,14 @@ The design goal is surviving fingerprinting. Bots routinely check:
 so all of those behave the way bash does.
 """
 
+# lib/ and data/ beside this file hold the modules it imports.
+import os as _hs_os
+import sys as _hs_sys
+for _hs_d in ("lib", "data"):
+    _hs_p = _hs_os.path.join(_hs_os.path.dirname(_hs_os.path.abspath(__file__)), _hs_d)
+    if _hs_p not in _hs_sys.path:
+        _hs_sys.path.insert(1, _hs_p)
+
 import base64
 import bisect
 import calendar
@@ -7503,9 +7511,11 @@ def _pkgzip():
     if not _PKGZIP or _PKGZIP[0][0] != os.getpid():
         import zipfile
         _here = os.path.dirname(os.path.abspath(__file__))
-        _zs = [zipfile.ZipFile(os.path.join(_here, n))
+        # Beside this file, or in data/ beside it (the public layout).
+        _zs = [zipfile.ZipFile(os.path.join(_d, n))
+               for _d in (_here, os.path.join(_here, "data"))
                for n in ("pkgfiles.zip", "pkgfiles2.zip")
-               if os.path.exists(os.path.join(_here, n))]
+               if os.path.exists(os.path.join(_d, n))]
         _PKGZIP[:] = [(os.getpid(), _PkgZips(_zs))]
     return _PKGZIP[0][1]
 

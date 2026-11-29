@@ -1,30 +1,46 @@
 # honeyshell
 
-A Debian 13 shell emulator for building believable honeypots. It simulates shell
-commands, a filesystem, processes, and system information in Python, and checks
-its behavior against real Debian tools.
+**A fake Linux shell for honeypots.** Hand it a command an attacker typed and
+it answers the way a real Debian 13 server would, from a simulated machine that
+lives entirely in memory. Nothing the attacker types ever runs on your
+computer.
 
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 [![suites: 344](https://img.shields.io/badge/suites-344-brightgreen.svg)](SUITES.md)
 [![known failures: 0](https://img.shields.io/badge/known%20failures-0-brightgreen.svg)](docs/testing.md#known-failures)
 
-**This is a shell-emulation library, not a complete SSH honeypot.** You supply
-the network listener, authentication, logging, and isolation. See
-[embedding and deployment](docs/embedding.md) before exposing it to traffic.
+## Who it is for
 
-## Quick start
+You are running an SSH honeypot (or want to) and you want attackers to stay
+long enough to show you what they came to do. Most fake shells give themselves
+away within a few commands: `uname` says one kernel and `/proc` another, `ps`
+shows nothing running, a file written a second ago is missing from `ls`.
+honeyshell's whole design rule is that **every way of asking the box a
+question gets the same answer**.
 
-Clone the repository and run the emulator from its directory. Python 3.13 on
-Debian 13 is the tested reference environment; the example needs no listener.
+It is a **library, not a complete honeypot**: you bring the network listener
+(paramiko, asyncssh, …), the logging and the isolation —
+[docs/embedding.md](docs/embedding.md) shows how, and says what to take
+seriously before you expose it.
+
+## Try it in 30 seconds
+
+You need Python 3 — nothing to install. (Python 3.13 on Debian 13 is what the
+suites check against.)
 
 ```sh
 git clone https://github.com/milescoviello/honeyshell.git
 cd honeyshell
-python3 -c 'import fakeshell; print(fakeshell.Shell().run("whoami"))'
-# root
+python3 examples/try.py
 ```
 
-Or use it from Python:
+That gives you a root prompt on the fake box, `web01`. Try `uname -a`,
+`ls -la /`, `ps aux`, `df -h`, `last`, `nvidia-smi`, or `lsof` (missing, as on
+stock Debian, until you `apt install lsof`). Whatever you type, even
+`rm -rf / --no-preserve-root`, happens to the fake box only. `exit` leaves,
+and the box is gone with it.
+
+## Use it from Python
 
 ```python
 import fakeshell
@@ -38,9 +54,56 @@ print(sh.run("find /tmp -perm -4000 -type f"))
 # /tmp/x
 ```
 
-Commands operate on an in-memory simulated filesystem, not the host's shell;
-for example, an attacker's `rm -rf /` rearranges the simulated filesystem.
-This is not a substitute for isolating the listener and its host.
+`Shell.run()` takes what the attacker typed — pipes, redirects, loops,
+variables and all — and returns what they would see. Keep one `VFS` per
+attacker address and pass it to every `Shell` you make for them, and files
+they write stay there when they reconnect:
+
+```python
+import fakeshell
+
+box = fakeshell.VFS()                      # one simulated machine
+shell = fakeshell.Shell(vfs=box, peer="203.0.113.9", log=print)
+reply = shell.run(line_from_your_ssh_channel)
+```
+
+## Put it behind SSH
+
+[`examples/ssh_server.py`](examples/ssh_server.py) is a whole, small SSH
+honeypot (about 200 lines, using [paramiko](https://www.paramiko.org/)) that
+shows the wiring: password logins, a prompt with line editing, `ssh host
+'cmd'` exec requests, one box per client address, and every event printed as
+JSON.
+
+```sh
+pip install paramiko
+python3 examples/ssh_server.py            # listens on 127.0.0.1:2222
+ssh -p 2222 root@127.0.0.1                # any password works
+```
+
+It is a starting point, not a hardened honeypot.
+[docs/embedding.md](docs/embedding.md) covers the rest: every constructor
+argument, the download and payload callbacks, keeping a box across restarts,
+and containment.
+
+## How it works
+
+- **A whole machine in memory.** `fakeshell.VFS()` is the filesystem — about
+  50,000 files, most of them a real Debian 13 install's, plus `/proc`, `/sys`,
+  `/dev` and the logs — with processes, accounts, network state and a clock.
+- **A shell on top.** `Shell.run()` parses bash and runs each command against
+  that machine with an emulation of the real tool: coreutils, `ps`, `ss`,
+  `systemctl`, `apt`/`dpkg`, `git`, `awk`, `sed`, Python one-liners and
+  several hundred more.
+- **One source of truth.** Every command reads the same state, so `df` agrees
+  with `du`, `ps` with `/proc`, `w` with `last` and auth.log, and a file's
+  date with the command in `.bash_history` that wrote it.
+- **Nothing executes.** `wget` and `curl` hand the URL to your `download`
+  callback; what an attacker drops becomes a file in the fake filesystem; and
+  everything notable comes to your `log` callback as an event.
+- **Who the box is** — hostname, addresses, users, GPUs, the job it is
+  running — lives in `persona.py`. Change it, or your honeypot shares a
+  fingerprint with everyone else's who did not.
 
 ## How it stays believable
 
@@ -100,10 +163,10 @@ it buys.
 
 | | |
 |---|---:|
-| Emulator | 93,678 lines |
+| Emulator | 93,688 lines |
 | Command names | 492 |
 | Suites | 344 |
-| Test code | 92,939 lines |
+| Test code | 93,643 lines |
 
 Command count is `cmd_*` entry points on `Shell` — 468 `def cmd_`
 definitions plus aliases such as `cmd_mawk = cmd_awk`, for 492 names total; dispatch is
@@ -115,22 +178,30 @@ every sweep, so treat them as the size of the thing rather than a constant.
 
 ## What is in here
 
+The root holds the two files you start from: `fakeshell.py`, the emulator
+(`import fakeshell` from the repository directory), and `persona.py`, which
+says who the box is. The other modules are in `lib/`, the measured data and
+its archives in `data/`, the suites in `tests/`, and the two runnable
+examples above in `examples/`; `fakeshell` puts `lib/` and `data/` on the
+import path itself, so nothing needs installing.
+
 | File | Lines | Job |
 |---|---:|---|
-| `fakeshell.py` | 93,678 | The emulator: the VFS, the shell language, and every command |
-| `awkemu.py` | 1,959 | awk — attackers pipe nearly everything through it |
-| `localedb.py` | 1,164 | Locale data, so `LC_ALL=` actually changes what commands print |
-| `sedemu.py` | 810 | sed |
-| `netbase.py` | 559 | `/etc/services`, protocols, rpc, ethertypes — whole files, not samples |
-| `tzdb.py` | 536 | Timezone data |
-| `skeldb.py` | 29 | `/etc/skel` |
+| `fakeshell.py` | 93,688 | The emulator: the VFS, the shell language, and every command |
+| `lib/awkemu.py` | 1,959 | awk — attackers pipe nearly everything through it |
+| `lib/localedb.py` | 1,164 | Locale data, so `LC_ALL=` actually changes what commands print |
+| `lib/sedemu.py` | 810 | sed |
+| `lib/netbase.py` | 559 | `/etc/services`, protocols, rpc, ethertypes — whole files, not samples |
+| `lib/tzdb.py` | 536 | Timezone data |
+| `lib/skeldb.py` | 29 | `/etc/skel` |
 | `persona.py` | 64 | Who the box is — hostname, addresses, disks, accounts, the workload. Change it before you deploy |
-| `adminlog.py` | 492 | The admins' logins: one schedule behind `last`, `w`, auth.log, syslog and every `.bash_history` |
-| `pysim.py` | 5,648 | Enough Python for the one-liners attackers run, with Python's own errors |
-| `*data.py`, `closurehelp.py`, … | — | What the box *is*, measured on a real Debian 13 cloud VM: every package's file list, dpkg's database, conffiles, the CA store, kernels, udev rules, man pages, the package history |
+| `lib/adminlog.py` | 492 | The admins' logins: one schedule behind `last`, `w`, auth.log, syslog and every `.bash_history` |
+| `lib/pysim.py` | 5,648 | Enough Python for the one-liners attackers run, with Python's own errors |
+| `data/` | — | What the box *is*, measured on a real Debian 13 cloud VM: every package's file list, dpkg's database, conffiles, the CA store, kernels, udev rules, man pages, the package history |
 
-The measured package files' *bytes* ship as two archives, `pkgfiles.zip` and
-`pkgfiles2.zip` (each under GitHub's per-file limit), read only when a file is.
+The measured package files' *bytes* ship as two archives in `data/`,
+`pkgfiles.zip` and `pkgfiles2.zip` (each under GitHub's per-file limit), read
+only when a file is.
 
 `tests/` contains all 344 suites; `SUITES.md` lists the one question each asks. It is
 generated from the suites' own docstrings, so it cannot drift from them.

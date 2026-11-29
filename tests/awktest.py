@@ -30,7 +30,9 @@ live actor on 2026-08-20 who wanted a CPU count and got 562 bytes of lscpu.
 # Allow direct execution from any working directory.
 import sys as _suite_sys
 from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 
 import os
 import subprocess

@@ -29,7 +29,9 @@ two shells it does not have.
 # Allow direct execution from any working directory.
 import sys as _suite_sys
 from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 import ast
 import collections
 import glob
@@ -86,8 +88,12 @@ def suite_manifest():
     """
     import glob
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # The suites sit beside the modules here, and in tests/ in the public
+    # tree (where this file finds the root as `here`).
+    sd = os.path.join(here, "tests") if os.path.isdir(
+        os.path.join(here, "tests")) else here
     on_disk = set(os.path.basename(p) for p in
-                  glob.glob(os.path.join(here, "tests", "*test*.py")))
+                  glob.glob(os.path.join(sd, "*test*.py")))
     on_disk |= {"detect.py", "probesuite.py"}
     described = {}
     path = os.path.join(here, "SUITES.md")
@@ -117,7 +123,7 @@ def suite_manifest():
             continue
         try:
             doc = ast.get_docstring(
-                ast.parse(io.open(os.path.join(here, f),
+                ast.parse(io.open(os.path.join(sd, f),
                                   encoding="utf-8").read()))
         except (SyntaxError, OSError) as exc:
             bad.append("%s could not be read: %s" % (f, exc))
@@ -165,7 +171,11 @@ def duplicates(path, is_suite=False):
 
 def main():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    files = sorted(glob.glob(os.path.join(here, "*.py")))
+    # ...and the public tree keeps modules in lib/ and data/, suites in tests/.
+    files = sorted(glob.glob(os.path.join(here, "*.py"))
+                   + glob.glob(os.path.join(here, "lib", "*.py"))
+                   + glob.glob(os.path.join(here, "data", "*.py"))
+                   + glob.glob(os.path.join(here, "tests", "*.py")))
     files += [os.path.join(here, "..", "watch", "intel.py")]
 
     scanned, offenders = 0, []

@@ -16,7 +16,9 @@ Usage:  python3 tests/adminlivetest.py
 # Allow direct execution from any working directory.
 import sys as _suite_sys
 from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 import os
 import re
 import sys
@@ -164,12 +166,18 @@ def mt(path):
     return n.mtime if n is not None else None
 
 
+# The site and its checkout come with the WordPress and .git modules, which
+# the public emulator does not ship; their files are checked where they are.
+SITE = getattr(F, "wordpress", None) is not None
+GIT = getattr(F, "gitbait", None) is not None
 for path, cmd in (("/etc/fstab", "nano /etc/fstab"),
                   ("/etc/nginx/sites-available/default",
                    "nano /etc/nginx/sites-available/default"),
                   ("/etc/ssh/sshd_config", "nano /etc/ssh/sshd_config"),
                   ("/var/www/html/wp-config.php", "nano wp-config.php"),
                   ("/opt/scripts/backup.sh", "nano /opt/scripts/backup.sh")):
+    if mt(path) is None and not SITE and path.startswith("/var/www/"):
+        continue
     t = F.provision_cmd(cmd)
     check("%s is dated by the provisioning's `%s`" % (path, cmd),
           t is not None and t[0] < mt(path) <= t[1] + 1, True)
@@ -196,14 +204,16 @@ b0 = F.boot_spans()[0][0]
 check("...at the first boot, before the first login",
       b0 < mt("/etc/ssh/ssh_host_rsa_key") < prov.t_in, True)
 clone = F.webroot_clone_ts()
-reflog = run(sh2, "cat /var/www/html/.git/logs/HEAD")
-check("the webroot's reflog clone is the provisioning's clone",
-      int(reflog.split("> ", 1)[1].split()[0]), int(clone))
 check("...which root's history has", any(l.startswith("git clone ")
                                          and l.endswith(" html")
                                          for l in hist), True)
-check("the checkout's files are dated by it",
-      abs(mt("/var/www/html/index.php") - clone) < 2, True)
+if GIT:
+    reflog = run(sh2, "cat /var/www/html/.git/logs/HEAD")
+    check("the webroot's reflog clone is the provisioning's clone",
+          int(reflog.split("> ", 1)[1].split()[0]), int(clone))
+if SITE:
+    check("the checkout's files are dated by it",
+          abs(mt("/var/www/html/index.php") - clone) < 2, True)
 for _e, kern, built in F.nvidia_builds():
     ko = "/usr/lib/modules/%s/kernel/drivers/video/nvidia.ko" % kern
     if ko in V2.nodes:
