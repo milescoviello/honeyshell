@@ -1,10 +1,3 @@
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_root = _suite_path(__file__).resolve().parent.parent
-for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
-    _suite_sys.path.insert(0, str(_suite_dir))
 #!/usr/bin/env python3
 r"""Filenames that need quoting, and the contexts that render them.
 
@@ -28,6 +21,13 @@ The same signal drives the layout: one name per line when stdout is not
 a terminal, columns when it is. `ls | cat` inside a pty was printing
 columns, because only the session type was consulted and not the pipe.
 """
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 import sys
 
 import re

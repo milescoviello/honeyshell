@@ -136,9 +136,14 @@ def t_the_format_follows_the_terminal():
           q(e, "show tables", "-t").startswith("+--"), True)
     check("-B forces batch in an interactive shell",
           "+---" in q(i, "show tables", "-B"), False)
+    # The rows with the header line taken off, rather than a table name: the
+    # admin portal's portal_users sorts first only where the portal module
+    # ships, and the public emulator has no portal.
+    _hd = q(e, "show tables").splitlines()
     check("-N drops the header",
-          # the admin portal's portal_users sorts first
-          q(e, "show tables", "-N").splitlines()[0], "portal_users")
+          (q(e, "show tables", "-N").splitlines(),
+           bool(_hd) and _hd[0].startswith("Tables_in_")),
+          (_hd[1:], True))
 
 
 def t_the_bait_credential_still_works():

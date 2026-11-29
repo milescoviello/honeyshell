@@ -1,10 +1,3 @@
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_root = _suite_path(__file__).resolve().parent.parent
-for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
-    _suite_sys.path.insert(0, str(_suite_dir))
 r"""A scheduled job starting is a process-table change, and /proc missed it.
 
 `render` runs 02:00-07:59 and is simply absent by day. Nothing told
@@ -46,6 +39,13 @@ so the question is asked every command and answered twice a day.
 
 Run from `honeypot/`.
 """
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 
 import os
 import sys

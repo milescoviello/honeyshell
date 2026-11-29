@@ -221,10 +221,12 @@ def t_a_fresh_session_has_nothing_freshly_stamped():
     # cache. phpsessionclean fires at :09 and :39, so its stamp is inside
     # any ten-minute window a third of the time -- this check failed on
     # whenever the gate happened to run, not on what the seed did.
+    # /root/backup.sql is the nightly dump's (/etc/cron.d/p2p-backup, 03:17):
+    # a CI run of over two hours spanning 03:17 found it fresh, as it is.
     volatile = ("/proc", "/sys", "/dev", "/run", "/var/log",
                 "/var/lib/systemd/timers", "/var/lib/systemd/timesync",
                 "/var/lib/apt", "/var/lib/dpkg", "/var/lib/logrotate",
-                "/var/backups", "/var/cache/man")
+                "/var/backups", "/var/cache/man", "/root/backup.sql")
     stale = sorted(p for p in paths if not p.startswith(volatile))
     eq("no part of the seeded tree is stamped at login", stale[:6], [])
     check("...and the volatile surfaces are", len(paths) >= 3, paths[:8])

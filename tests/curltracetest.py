@@ -1,10 +1,3 @@
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_root = _suite_path(__file__).resolve().parent.parent
-for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
-    _suite_sys.path.insert(0, str(_suite_dir))
 r"""curl could not describe a transfer, and wget on the same box could.
 
 ```
@@ -78,6 +71,13 @@ loader that falls back from one to the other -- `curl -fsSL ... || wget
 
 Run from `honeypot/`, or on the guest.
 """
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 
 import os
 import re
@@ -258,9 +258,13 @@ def t_heading_a_local_service_does_not_crash_the_shell():
     against a port this box advertises in `ss -tlnp`.
     """
     s = shell()
+    # The front page is WordPress's to render; the public emulator ships
+    # the files but not the site module, and there nginx's 404 answers.
+    front = ("HTTP/1.1 200 OK" if getattr(fs, "wordpress", None) is not None
+             else "HTTP/1.1 404 Not Found")
     for url, want in (("http://127.0.0.1:9100/metrics", "HTTP/1.1 200 OK"),
                       ("http://127.0.0.1:9100/nope", "HTTP/1.1 404 Not Found"),
-                      ("http://127.0.0.1:80/", "HTTP/1.1 200 OK")):
+                      ("http://127.0.0.1:80/", front)):
         out, _ = run(s, "curl -sI %s" % url)
         eq("curl -I %s" % url.split("//")[1], out.split("\r\n")[0], want)
     out, _ = run(s, "curl -s -i http://127.0.0.1:9100/nope")

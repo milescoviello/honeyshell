@@ -185,13 +185,20 @@ check("...written to the file it was told to use",
 _t3, _e3 = scratch()
 TRASH.append(_t3)
 _ro = os.path.join(_t3, "ro")
-os.makedirs(_ro)
-os.chmod(_ro, 0o500)
+if os.geteuid() == 0:
+    # Root writes through a 0500 directory, so in a CI container the
+    # "unwritable" primary was written and this case never ran. A file
+    # where the directory should be refuses everyone (ENOTDIR).
+    open(_ro, "w").close()
+else:
+    os.makedirs(_ro)
+    os.chmod(_ro, 0o500)
 _e3["HONEY_BOOT_TS"] = os.path.join(_ro, "boot_ts")
 _a = spawn(_e3)
 time.sleep(1.1)
 _b = spawn(_e3)
-os.chmod(_ro, 0o700)
+if os.path.isdir(_ro):
+    os.chmod(_ro, 0o700)
 check("an unwritable primary falls back rather than giving up",
       (_a[0], _b[0]), ("fallback-written", "fallback-file"))
 check("...to somewhere inside the log directory",

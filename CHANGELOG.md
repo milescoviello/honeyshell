@@ -4,6 +4,39 @@ Each entry is a question the emulator used to answer inconsistently, and every
 fix is pinned by a suite. The full list of suites, one line each, is in
 [SUITES.md](SUITES.md).
 
+## v0.4.2 — 2026-11-29
+
+CI was red for v0.4.0 and v0.4.1: eleven suites failed on GitHub's runner.
+Most were suites assuming parts of the private site that this repository
+does not ship, or the CI container running as root; two were real bugs.
+
+### Emulator fixes
+
+- **`curl localhost` no longer crashes the shell** when the WordPress module
+  is absent. Static files still come off the disk; what only the site could
+  render is nginx's own 404.
+- **Fresh boot stamps keep microseconds.** With two decimals, files dated
+  off the first boot landed on exactly `.000000000` for about one fresh box
+  in a hundred.
+- **Loops take heredocs and here-strings.** `while read -r x; do ...; done
+  <<'EOF'` was "command not found" and `done <<< word` tried to open a file
+  named `<<`; `for`, `until` and `if` had the same bug (`loopredirtest.py`).
+
+### Repository and testing
+
+- **Every suite keeps its docstring.** The export put its path header above
+  `r"""` docstrings, so 51 suites had none and `SUITES.md` said
+  "(no docstring)" for them.
+- Suites that read the site's rows, the portal's table or the PHP
+  interpreter ask only where those modules exist; `boottstest` makes its
+  unwritable directory unwritable for root too; `dirstamptest` knows the
+  nightly dump's file is rewritten at 03:17.
+- `adminlivetest` leaves what the boot dates (`/proc`, `/sys`, `/run`,
+  `/dev`) to its own check: on a box that never rebooted, the first boot is
+  this boot.
+- `probesuite` uses every CPU it is given, and the slow suites get two
+  hours in `run-suites.sh`.
+
 ## v0.4.1 — 2026-11-28
 
 ### Repository

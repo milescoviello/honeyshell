@@ -185,8 +185,13 @@ for path, cmd in (("/etc/fstab", "nano /etc/fstab"),
 bare = set(F.SETUP_TS - k * 86400 for k in range(0, 120)) | {
     F.SETUP_TS - 3600}
 lo, hi = F.SETUP_TS - 86400 - 34201, F.SETUP_TS - 86400 + 34201
+# What the boot makes is dated by the boot, and has its own check below.
+# On a box that never rebooted the first boot *is* this boot, so SETUP_TS -
+# 0 days is BOOT_TS and every /proc/N/task/N matched -- what CI's fresh
+# container saw.
 undated = sorted(p for p, n in V2.nodes.items()
-                 if not p.startswith(("/bin/", "/sbin/", "/lib/", "/lib64/"))
+                 if not p.startswith(("/bin/", "/sbin/", "/lib/", "/lib64/",
+                                      "/proc/", "/sys/", "/run/", "/dev/"))
                  and (n.mtime in bare))
 check("no file carries a bare \"so many days before the first boot\"",
       undated[:5], [])

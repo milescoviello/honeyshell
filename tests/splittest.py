@@ -1,10 +1,3 @@
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_root = _suite_path(__file__).resolve().parent.parent
-for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
-    _suite_sys.path.insert(0, str(_suite_dir))
 r"""Word splitting: "$@" versus $@ versus "$*", and whether IFS matters.
 
 Forty-second coherence sweep. The axis is field splitting, which decides
@@ -49,6 +42,13 @@ set -- one "two three" four; A=(x "y z" w):
 
 Run from `honeypot/`, or on the guest.
 """
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 
 import os
 import sys

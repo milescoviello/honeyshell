@@ -1,10 +1,3 @@
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_root = _suite_path(__file__).resolve().parent.parent
-for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
-    _suite_sys.path.insert(0, str(_suite_dir))
 r"""`curl ipinfo.io/org` answered with an ELF binary.
 
 Forty-seventh coherence sweep, and this one came from live traffic rather
@@ -37,6 +30,13 @@ ipinfo.io/json returns an object with ip, hostname and org among others.
 
 Run from `honeypot/`, or on the guest.
 """
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_root = _suite_path(__file__).resolve().parent.parent
+for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
+    _suite_sys.path.insert(0, str(_suite_dir))
 
 import os
 import sys

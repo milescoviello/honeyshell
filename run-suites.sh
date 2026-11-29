@@ -64,7 +64,7 @@ export PYTHONDONTWRITEBYTECODE=1 PYTHONFAULTHANDLER=1
 # the private gate at publish time rather than maintained twice.
 #
 #   JOBS=1 ./run-suites.sh     everything serially, as it used to run
-SERIAL="accttest.py chantest.py ciphertest.py corescattertest.py crosstest.py capturetest.py deploytest.py detect.py doortest.py ifaceleaktest.py libdeptest.py maxauthtest.py probesuite.py replaytest.py rotwindowtest.py selfstatetest.py sftpexttest.py sftplstest.py sftptest.py stamptest.py tunneltest.py uploadmemtest.py concurtest.py fsbudgettest.py procstarttest.py stresstest.py signaltest.py latencytest.py procresynctest.py"
+SERIAL="accttest.py chantest.py ciphertest.py corescattertest.py crosstest.py capturetest.py deploytest.py detect.py doortest.py ifaceleaktest.py libdeptest.py maxauthtest.py probesuite.py replaytest.py rotwindowtest.py selfstatetest.py sftpexttest.py sftplstest.py sftptest.py stamptest.py tunneltest.py uploadmemtest.py concurtest.py fsbudgettest.py procstarttest.py stresstest.py signaltest.py latencytest.py procresynctest.py logoutstatustest.py"
 : "${JOBS:=$(nproc 2>/dev/null || echo 2)}"
 
 WORK=$(mktemp -d) || exit 1
@@ -73,9 +73,10 @@ export WORK
 # Straight to a file, never through $(...): some suites print NUL bytes, and
 # bash drops those from a command substitution with a warning per suite.
 # Most suites finish in seconds; a few replay whole sessions or build dozens
-# of boxes (probesuite took ~800 s on a fast machine) and get an hour, so a
-# slower CI runner does not turn their time into a failure.
-: "${SUITE_TIMEOUT:=900}" "${SLOW_TIMEOUT:=3600}"
+# of boxes (probesuite took ~800 s on a fast machine) and get two hours, so a
+# slower CI runner does not turn their time into a failure: on GitHub's
+# four-core runner probesuite ran past the one hour this used to be.
+: "${SUITE_TIMEOUT:=900}" "${SLOW_TIMEOUT:=7200}"
 SLOW=" probesuite.py lateraltest.py detect.py hostassumetest.py stresstest.py "
 export SUITE_TIMEOUT SLOW_TIMEOUT SLOW
 run_one() {

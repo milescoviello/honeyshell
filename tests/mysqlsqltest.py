@@ -27,6 +27,12 @@ import fakeshell as F                                           # noqa: E402
 PASS = FAIL = 0
 FAILS = []
 
+# The rows come from the WordPress module, which the public emulator does
+# not ship: its tables are WordPress's schema with nothing in them, so the
+# checks that read a row (or need rows to make a join run away) are
+# asked only where the site is.
+SITE = getattr(F, "wordpress", None) is not None
+
 
 def eq(name, got, want):
     global PASS, FAIL
@@ -108,12 +114,14 @@ eq("ORDER BY and LIMIT", s.run(DB + '"SELECT ID FROM wp_posts ORDER BY ID '
                                'DESC LIMIT 2"').split()[1:],
    [str(x) for x in sorted((int(r[0]) for r in s._wp_rows("posts")[1]),
                            reverse=True)[:2]])
-eq("LIKE, with MariaDB's double-quoted strings", s.run(
-    DB + "'SELECT option_name FROM wp_options WHERE option_name LIKE "
-    "\"site%\"'"), "option_name\nsiteurl\n")
-eq("DISTINCT and GROUP BY", s.run(
-    DB + "'SELECT post_type, COUNT(*) FROM wp_posts GROUP BY post_type'"),
-   "post_type\tCOUNT(*)\npost\t%d\n" % len(s._wp_rows("posts")[1]))
+if SITE:
+    eq("LIKE, with MariaDB's double-quoted strings", s.run(
+        DB + "'SELECT option_name FROM wp_options WHERE option_name LIKE "
+        "\"site%\"'"), "option_name\nsiteurl\n")
+if SITE:
+    eq("DISTINCT and GROUP BY", s.run(
+        DB + "'SELECT post_type, COUNT(*) FROM wp_posts GROUP BY post_type'"),
+       "post_type\tCOUNT(*)\npost\t%d\n" % len(s._wp_rows("posts")[1]))
 eq("a JOIN", s.run(DB + "'SELECT COUNT(*) AS n FROM wp_posts p JOIN "
                    "wp_term_relationships r ON p.ID=r.object_id'").split(),
    ["n", str(len(s._wp_rows("posts")[1]))])
@@ -128,11 +136,12 @@ eq("INSERT is there for the next client",
    s.run(DB + "\"INSERT INTO wp_options (option_name,option_value,autoload) "
          "VALUES ('zzq_probe','1','no')\"; " + DB + "\"SELECT COUNT(*) FROM "
          "wp_options WHERE option_name='zzq_probe'\""), "COUNT(*)\n1\n")
-eq("UPDATE changes it", s.run(
-    DB + "\"UPDATE wp_options SET option_value='http://e.example/' WHERE "
-    "option_name='siteurl'; SELECT ROW_COUNT()\"; " + DB + "\"SELECT "
-    "option_value FROM wp_options WHERE option_name='siteurl'\""),
-   "ROW_COUNT()\n1\noption_value\nhttp://e.example/\n")
+if SITE:
+    eq("UPDATE changes it", s.run(
+        DB + "\"UPDATE wp_options SET option_value='http://e.example/' WHERE "
+        "option_name='siteurl'; SELECT ROW_COUNT()\"; " + DB + "\"SELECT "
+        "option_value FROM wp_options WHERE option_name='siteurl'\""),
+       "ROW_COUNT()\n1\noption_value\nhttp://e.example/\n")
 eq("...and mysqldump sees what mysql wrote",
    "'zzq_probe'" in s.run("mysqldump -u root p2p_dist wp_options"), True)
 eq("DELETE removes it", s.run(
@@ -145,15 +154,17 @@ eq("no database selected", both("mysql -u root -e 'select * from wp_posts'")
 eq("the other tables have WordPress's schema",
    s.run(DB + "'describe wp_usermeta'").split("\n")[1].split("\t")[:2],
    ["umeta_id", "bigint(20) unsigned"])
-eq("...and the rows a site has", s.run(
-    DB + "\"select meta_value from wp_usermeta where user_id=1 and "
-    "meta_key='wp_capabilities'\""),
-   'meta_value\na:1:{s:13:"administrator";b:1;}\n')
-eq("mysqldump: integers bare, the sandbox line first",
-   (s.run("mysqldump -u root p2p_dist wp_terms").splitlines()[0],
-    "(1,'Uncategorized','uncategorized',0)" in s.run(
-        "mysqldump -u root p2p_dist wp_terms")),
-   ("/*M!999999\\- enable the sandbox mode */ ", True))
+if SITE:
+    eq("...and the rows a site has", s.run(
+        DB + "\"select meta_value from wp_usermeta where user_id=1 and "
+        "meta_key='wp_capabilities'\""),
+       'meta_value\na:1:{s:13:"administrator";b:1;}\n')
+if SITE:
+    eq("mysqldump: integers bare, the sandbox line first",
+       (s.run("mysqldump -u root p2p_dist wp_terms").splitlines()[0],
+        "(1,'Uncategorized','uncategorized',0)" in s.run(
+            "mysqldump -u root p2p_dist wp_terms")),
+       ("/*M!999999\\- enable the sandbox mode */ ", True))
 eq("a missing table in mysqldump", both(
     "mysqldump -u root p2p_dist nosuch >/dev/null; echo rc=$?"),
    ("rc=6\n", 'mysqldump: Couldn\'t find table: "nosuch"\n'))
@@ -165,8 +176,9 @@ eq("so is PRAGMA", both(DB + "'pragma table_info(wp_users)'; echo rc=$?")[0],
    "rc=1\n")
 out, err = both(DB + "'select count(*) from wp_usermeta a, wp_usermeta b, "
                 "wp_usermeta c, wp_usermeta d, wp_usermeta e'; echo rc=$?")
-eq("a runaway join is stopped, not run", (out, "interrupted" in err),
-   ("rc=1\n", True))
+if SITE:
+    eq("a runaway join is stopped, not run", (out, "interrupted" in err),
+       ("rc=1\n", True))
 
 print("   mysqlsql: %d/%d" % (PASS, PASS + FAIL))
 for f in FAILS:

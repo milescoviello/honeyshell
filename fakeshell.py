@@ -3607,8 +3607,12 @@ def _write_boot_ts(path, val):
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
+        # Microseconds, not hundredths: the past is dated off this stamp
+        # plus fixed offsets, and with two decimals /etc/hosts (SETUP_TS +
+        # 3080216.33) came out at exactly .000000000 on one fresh box in a
+        # hundred -- timetest's "real sub-second mtimes" failing in CI.
         with open(path, "w") as fh:
-            fh.write("%.2f" % val)
+            fh.write("%.6f" % val)
         return True
     except OSError:
         return False
@@ -3673,7 +3677,7 @@ def _write_fresh_boot(path, setup, now):
         return setup if _write_boot_ts(path, setup) else None
     try:
         with open(path + ".prev", "w") as fh:
-            fh.write("%.2f %.2f 0\n" % (setup, r))
+            fh.write("%.6f %.6f 0\n" % (setup, r))
     except OSError:
         return setup if _write_boot_ts(path, setup) else None
     return (r + 5.0) if _write_boot_ts(path, r + 5.0) else None
@@ -3949,7 +3953,7 @@ def _load_fs_epoch():
     try:
         os.makedirs(os.path.dirname(_FS_EPOCH_FILE), exist_ok=True)
         with open(_FS_EPOCH_FILE, "w") as fh:
-            fh.write("%.2f" % val)
+            fh.write("%.6f" % val)              # see _write_boot_ts
     except OSError:
         pass
     return val
@@ -36777,7 +36781,19 @@ class Shell:
         # command: no output and rc 127. `for ...; done 2>/dev/null` is one
         # of the most common idioms in real recon scripts, particularly the
         # ones that walk /proc, so this silently broke them.
-        REDIR = r"(?:\d?>>?\s*\S+|\d?>&\d|&>>?\s*\S+|<\s*\S+)"
+        #
+        # A here-document or a here-string after the terminator is the
+        # construct's stdin too. Neither was in the pattern: the extractor's
+        # \x00HD marker matched nothing, so the guard below decided this was
+        # not a compound and the loop ran as one command named
+        # "while read -r x; do echo ; done" -- rc 127 -- and `<\s*\S+` read
+        # `<<< hello` as `<` and a file called "<<". Piping into the same
+        # loop worked, so `done <<'EOF'` was the one spelling that failed,
+        # and a script's final printf then masked it with rc 0.
+        HSWORD = (r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)"""
+                  r"""|\\.|[^\s;&|<>"'\\])+""")
+        REDIR = (r"(?:\x00HD\d+\x00|<<<\s*%s|\d?>>?\s*\S+|\d?>&\d|&>>?\s*\S+"
+                 r"|<(?!<)\s*\S+)" % HSWORD)
         m_redir = re.search(r"\b(done|fi|esac)\s*((?:%s\s*)+)$" % REDIR,
                             t) if starts_compound else None
         if m_redir:
@@ -36786,7 +36802,15 @@ class Shell:
             out_to = err_to = None      # (target, append) or "stdout"
             for op in ops:
                 op = op.strip()
-                if op.startswith("<"):
+                if op.startswith("\x00HD"):
+                    _body, _quoted = self._hd_bodies.get(
+                        int(op[3:-1]), ("", True))
+                    stdin = _body if _quoted else self._expand_heredoc(_body)
+                elif op.startswith("<<<"):
+                    stdin = self.expand(op[3:].strip())
+                    if not stdin.endswith("\n"):
+                        stdin += "\n"
+                elif op.startswith("<"):
                     target = VFS.opnorm(self.expand(op[1:].strip()), self.cwd)
                     data = self.fs.read(target)
                     if data is None:
@@ -73914,6 +73938,13 @@ class Shell:
         # and was answered here with the theme's 404: two faces of one
         # machine disagreeing about a file that is in the docroot.
         res = None
+        # Without the site module (the public emulator ships the files on
+        # disk but not the WordPress that renders them) every use of
+        # wordpress.* here raised AttributeError and `curl localhost` took
+        # the shell down with it. Static files still come off the disk;
+        # what only the site could answer is nginx's own 404, the page the
+        # HTTP side sends.
+        _html = getattr(wordpress, "HTML", "text/html; charset=UTF-8")
         docroot = VFS.opnorm("/var/www/html" + path, "/")
         if not path.endswith("/") and not path.endswith(".php"):
             data = None
@@ -73925,7 +73956,7 @@ class Shell:
             if data is not None:
                 ext = docroot.rsplit(".", 1)[-1].lower()
                 res = {"status": 200, "body": data,
-                       "ctype": {"txt": "text/plain", "html": wordpress.HTML,
+                       "ctype": {"txt": "text/plain", "html": _html,
                                  "css": "text/css", "js":
                                  "application/javascript",
                                  "ico": "image/vnd.microsoft.icon",
@@ -73940,18 +73971,21 @@ class Shell:
             rhdrs.setdefault("Content-Type",
                              "application/x-www-form-urlencoded")
             rhdrs.setdefault("Content-Length", str(len(rbody)))
-        if res is None:
+        if res is None and wordpress is not None:
             try:
                 res = wordpress.handle(method, path, query, rbody or b"",
                                        rhdrs, {})
             except Exception:                                 # noqa: BLE001
                 res = None
         if res is None:
-            status, ctype = 404, wordpress.HTML
-            body = wordpress.wp_404()
+            status, ctype = 404, _html
+            body = wordpress.wp_404() if wordpress is not None else (
+                "<html><head><title>404 Not Found</title></head>\n"
+                "<body><center><h1>404 Not Found</h1></center><hr><center>"
+                "nginx</center></body></html>\n")
         else:
             status = res.get("status", 200)
-            ctype = res.get("ctype", wordpress.HTML)
+            ctype = res.get("ctype", _html)
             body = res.get("body", "")
         if isinstance(body, str):
             body = body.encode("utf-8", "replace")

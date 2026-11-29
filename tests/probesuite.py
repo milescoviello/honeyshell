@@ -40,7 +40,14 @@ def _fan_out(fn, items):
     900. One process each is the same answers in a fraction of the time.
     """
     import multiprocessing as mp
-    n = max(1, min(12, (os.cpu_count() or 2) // 2))
+    # Every CPU this process may use: it runs alone, first, in both the
+    # gate and the public runner. Half of them was two workers on CI's
+    # four-core runner, where the suite then ran past its hour.
+    try:
+        ncpu = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        ncpu = os.cpu_count() or 2
+    n = max(1, min(12, ncpu))
     if n == 1 or len(items) < 16:
         return [fn(x) for x in items]
     with mp.get_context("fork").Pool(n) as pool:
