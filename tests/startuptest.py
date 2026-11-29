@@ -234,12 +234,13 @@ def main():
     # once the file was really sourced a broken `mesg n` printed "is y" on
     # every single login -- a tell that appeared only because the sourcing
     # started working.
+    # trixie has no mesg at all (refdiff batch 14), so that line is what
+    # keeps the login quiet: the 2>/dev/null eats "command not found".
     s = sh()
-    check("mesg n is silent", s.run("mesg n"), "")
-    check("mesg reports state", s.run("mesg"), "is n\n")
-    s2 = sh()
-    check("mesg default y", s2.run("mesg"), "is y\n")
-    check("mesg y silent", s2.run("mesg y"), "")
+    check("the .profile's mesg line is silent",
+          s.run("mesg n 2>/dev/null || true"), "")
+    check("mesg is command not found, as on trixie",
+          s.run("mesg >/dev/null 2>&1; echo $?"), "127\n")
 
     # -- the file still behaves like a file --------------------------------
     v = F.VFS()

@@ -83,7 +83,11 @@ class RunnerChecks(unittest.TestCase):
                                 text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         names = result.stdout.splitlines()
-        self.assertEqual(len(names), 237)
+        # As many as SUITES.md lists -- generated from the same files --
+        # rather than a number pinned at one release.
+        listed = [l for l in (ROOT / "SUITES.md").read_text().splitlines()
+                  if l.startswith("- `")]
+        self.assertEqual(len(names), len(listed))
         self.assertEqual(set(names), expected)
         self.assertEqual(len(names), len(set(names)))
 

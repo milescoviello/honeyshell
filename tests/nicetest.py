@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Process priority: set it and nothing moved.
 
 Sixty-sixth coherence sweep. A miner renices itself -- to 19 to stay out
@@ -39,11 +44,6 @@ reads "12 7".
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import re
@@ -156,7 +156,9 @@ def t_renice_on_a_pid_that_is_not_there():
 def t_renice_bad_usage():
     s = shell()
     o = out(s, "renice")
-    check("usage", "usage" in o.lower(), o)
+    # util-linux 2.41 (hp-test): "renice: not enough arguments" and the
+    # Try line, rc 1 -- it does not print a usage block.
+    check("usage", "not enough arguments" in o and "renice --help" in o, o)
 
 
 def t_only_root_may_lower_a_nice_value():

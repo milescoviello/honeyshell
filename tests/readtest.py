@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Reading a list, and what a loop exits with.
 
 Fortieth coherence sweep. `while read -r line; do ...; done < targets`
@@ -48,11 +53,6 @@ Reference measured on the guest, as root:
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import sys

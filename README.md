@@ -5,8 +5,8 @@ commands, a filesystem, processes, and system information in Python, and checks
 its behavior against real Debian tools.
 
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
-[![suites: 237](https://img.shields.io/badge/suites-237-brightgreen.svg)](SUITES.md)
-[![known failures: 1](https://img.shields.io/badge/known%20failures-1-yellow.svg)](docs/testing.md#known-failures)
+[![suites: 344](https://img.shields.io/badge/suites-344-brightgreen.svg)](SUITES.md)
+[![known failures: 0](https://img.shields.io/badge/known%20failures-0-brightgreen.svg)](docs/testing.md#known-failures)
 
 **This is a shell-emulation library, not a complete SSH honeypot.** You supply
 the network listener, authentication, logging, and isolation. See
@@ -31,7 +31,7 @@ import fakeshell
 
 sh = fakeshell.Shell()
 print(sh.run("uname -r"))
-# 6.12.101+deb13-cloud-amd64
+# 6.12.118+deb13-cloud-amd64
 
 sh.run("echo 'payload' > /tmp/x; chmod 4755 /tmp/x")
 print(sh.run("find /tmp -perm -4000 -type f"))
@@ -62,7 +62,7 @@ print(sh.run("file -b /bin/.x"))
 # ASCII text            <- read out of the bytes, not guessed from the path
 
 print(sh.run("lsof -p 1 2>&1"))
-# bash: lsof: command not found     <- stock Debian 13 does not ship it
+# -bash: lsof: command not found    <- stock Debian 13 does not ship it
 
 sh.run("apt-get install -y lsof")
 print(sh.run("lsof -p 1 | awk '{print $1, $4, $5, $NF}' | head -4"))
@@ -83,6 +83,15 @@ widths are computed per invocation the way the real one computes them, its
 inodes are the ones `stat` reports, and `dpkg` knows it is there. All of it
 was built from measurements against a real Debian 13 box, not from memory.
 
+Most of what is on the emulated disk was measured on a real Debian 13 cloud
+VM, file for file, and the emulator was fixed wherever replayed sessions
+disagreed with it. The box also has a past that adds up: an image installed on
+its first boot, a setup session whose every file is dated at the line in
+root's `.bash_history` that wrote it, unattended upgrades and kernel reboots
+that dpkg's logs and `last -x` agree on, and admins whose logins — including
+one under way — read the same in `w`, `last`, `ps`, `loginctl`, `ss` and
+auth.log.
+
 A honeypot is rarely detected because it is missing a command. It is detected
 because it **contradicts itself**. So the design rule here is not "implement
 more commands", it is **every way of asking a question must give the same
@@ -91,13 +100,13 @@ it buys.
 
 | | |
 |---|---:|
-| Emulator | 60,239 lines |
-| Command names | 394 |
-| Suites | 237 |
-| Test code | 70,137 lines |
+| Emulator | 93,678 lines |
+| Command names | 492 |
+| Suites | 344 |
+| Test code | 92,939 lines |
 
-Command count is `cmd_*` entry points on `Shell` — 378 `def cmd_`
-definitions plus aliases such as `cmd_mawk = cmd_awk`, for 394 names total; dispatch is
+Command count is `cmd_*` entry points on `Shell` — 468 `def cmd_`
+definitions plus aliases such as `cmd_mawk = cmd_awk`, for 492 names total; dispatch is
 `getattr(self, "cmd_" + name.replace("-", "_"))`, so that attribute count is
 the set of names the shell answers to. Count it yourself with
 `len([a for a in dir(fakeshell.Shell) if a.startswith("cmd_")])`. Line counts
@@ -108,15 +117,22 @@ every sweep, so treat them as the size of the thing rather than a constant.
 
 | File | Lines | Job |
 |---|---:|---|
-| `fakeshell.py` | 60,239 | The emulator: the VFS, the shell language, and every command |
-| `awkemu.py` | 1,553 | awk — attackers pipe nearly everything through it |
+| `fakeshell.py` | 93,678 | The emulator: the VFS, the shell language, and every command |
+| `awkemu.py` | 1,959 | awk — attackers pipe nearly everything through it |
 | `localedb.py` | 1,164 | Locale data, so `LC_ALL=` actually changes what commands print |
-| `sedemu.py` | 792 | sed |
+| `sedemu.py` | 810 | sed |
 | `netbase.py` | 559 | `/etc/services`, protocols, rpc, ethertypes — whole files, not samples |
 | `tzdb.py` | 536 | Timezone data |
 | `skeldb.py` | 29 | `/etc/skel` |
+| `persona.py` | 64 | Who the box is — hostname, addresses, disks, accounts, the workload. Change it before you deploy |
+| `adminlog.py` | 492 | The admins' logins: one schedule behind `last`, `w`, auth.log, syslog and every `.bash_history` |
+| `pysim.py` | 5,648 | Enough Python for the one-liners attackers run, with Python's own errors |
+| `*data.py`, `closurehelp.py`, … | — | What the box *is*, measured on a real Debian 13 cloud VM: every package's file list, dpkg's database, conffiles, the CA store, kernels, udev rules, man pages, the package history |
 
-`tests/` contains all 237 suites; `SUITES.md` lists the one question each asks. It is
+The measured package files' *bytes* ship as two archives, `pkgfiles.zip` and
+`pkgfiles2.zip` (each under GitHub's per-file limit), read only when a file is.
+
+`tests/` contains all 344 suites; `SUITES.md` lists the one question each asks. It is
 generated from the suites' own docstrings, so it cannot drift from them.
 
 ```sh
@@ -133,8 +149,8 @@ python3 -W ignore tests/difftest.py  # just one
   listener: the constructor, the VFS and threading contract, persistence
   across reconnects, the log stream, and the deployment warnings.
 - [docs/testing.md](docs/testing.md) — running the suites, why CI uses a
-  `debian:trixie` container, what "differential" means here, and the one
-  known failure.
+  `debian:trixie` container, what "differential" means here, and how a known
+  failure would be tolerated.
 - [CHANGELOG.md](CHANGELOG.md) — what changed between releases, and why.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — the bar a patch has to clear.
 
@@ -144,8 +160,7 @@ Both of these are repeated in [docs/embedding.md](docs/embedding.md), because
 they are the two things most likely to be skipped and most expensive to skip.
 
 - **The persona is generic here.** A plain hostname, an `example.net` FQDN, a
-  plausible but invented site — all of it sitting in constants at the top of
-  `fakeshell.py`. If you deploy it unchanged, its fingerprint is the same as
+  plausible but invented site — all of it in `persona.py`. If you deploy it unchanged, its fingerprint is the same as
   everybody else's who did. Change the hostname, the domain, the package set
   and the file tree.
 - **A published emulator is a detectable emulator.** The quirks the suites
@@ -161,9 +176,7 @@ already decided you are willing to lose.
 
 This was extracted from a private repository that runs a live
 internet-facing honeypot. It is a **fork, not a mirror**: the deployment, the
-capture pipeline, the persona and the operational notes stayed behind, and
-the live box does not run this code, deliberately, so that what is published
-is not what is deployed.
+capture pipeline, the live persona and the operational notes stayed behind.
 
 Attacker addresses in comments have been replaced with RFC 5737 documentation
 addresses (`203.0.113.x`, `198.51.100.x`). The sentences around them are

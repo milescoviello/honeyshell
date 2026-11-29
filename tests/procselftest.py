@@ -100,17 +100,21 @@ def main():
         check("the shell's %s survives a launch" % f,
               sh.run("cat /proc/%d/%s" % (sp, f)), before[f])
 
-    # -- and /proc/self still means the shell -------------------------------
+    # -- /proc/self is the reader, a child of the shell ---------------------
     check("$$ is unchanged", sh.run("echo $$").strip(), str(sp))
-    check("/proc/self is a pid ps lists",
+    check("/proc/self is readlink's own pid, gone once it has exited",
           sh.run("readlink /proc/self").strip() in
-          sh.run("ps -eo pid --no-headers").split(), True)
+          sh.run("ps -eo pid --no-headers").split(), False)
     check("/proc/self is not the attacker's payload",
           sh.run("readlink /proc/self").strip() != str(pid), True)
-    for f in ("environ", "cgroup", "limits"):
-        check("/proc/self/%s agrees with /proc/$$/%s" % (f, f),
+    for f in ("cgroup", "limits"):
+        check("/proc/self/%s is inherited from /proc/$$/%s" % (f, f),
               sh.run("cat /proc/self/%s" % f),
               sh.run("cat /proc/%d/%s" % (sp, f)))
+    check("/proc/self/environ is the shell's exported environment, plus _",
+          sorted(sh.run("cat /proc/self/environ").split("\0")[:-1]),
+          sorted([ln for ln in sh.run("env").splitlines()
+                  if not ln.startswith("_=")] + ["_=/usr/bin/cat"]))
 
     # -- the payload is a child, not a unit ---------------------------------
     if pid:
@@ -175,20 +179,24 @@ def main():
           scopes.pop() if scopes else None,
           sh.run("cat /proc/%d/cgroup" % sp).strip())
 
-    # -- tripwire: /proc/self is the shell, not the reader ------------------
+    # -- /proc/self is the reader -----------------------------------------
     # On the guest, `readlink /proc/self` is the pid of the readlink
     # process itself and `readlink /proc/self/exe` is /usr/bin/readlink.
-    # Here /proc/self is the session's shell, so cmdline and exe describe
-    # bash. That is wrong, and it is much less wrong than what it replaced:
-    # /proc/self used to be the highest pid in the table, which after a
-    # launch is the attacker's own payload -- so `readlink /proc/self/exe`
-    # handed them its path. Modelling a transient process per command is
-    # its own sweep. This asserts today's answer so it cannot drift
-    # unnoticed.
+    # This was the known gap -- /proc/self was the session's shell, so
+    # cmdline and exe described bash (F58) -- and before that the highest
+    # pid in the table, which after a launch was the attacker's payload.
+    # An external command that names /proc/self now runs as a process of
+    # its own; a builtin still reads the shell.
     fs, sh = box()
-    check("KNOWN GAP: /proc/self/exe is the shell, not the reader",
-          sh.run("readlink /proc/self/exe").strip(), "/usr/bin/bash")
-    check("...and it is at least not a payload",
+    check("/proc/self/exe is the program reading it",
+          sh.run("readlink /proc/self/exe").strip(), "/usr/bin/readlink")
+    check("...its comm and cmdline too",
+          sh.run("cat /proc/self/comm; cat /proc/self/cmdline | tr '\\0' ' '"),
+          "cat\ncat /proc/self/cmdline ")
+    check("...with a pid of its own, not the shell's",
+          sh.run("readlink /proc/self").strip() != sh.run("echo $$").strip(),
+          True)
+    check("...and it is not a payload either",
           launch(sh, "/root/.x/q") != int(
               sh.run("readlink /proc/self").strip()), True)
 

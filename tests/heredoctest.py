@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Here-documents: quoted ones were real, and real ones lost their block.
 
 Sixty-third coherence sweep. Writing a file with a here-document is how
@@ -37,11 +42,6 @@ Every expectation below was diffed against real bash on the dev host.
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import sys

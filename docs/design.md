@@ -13,7 +13,7 @@ output looks right on its own; it is finished when it agrees with the other
 commands that already knew something about the thing it touched.
 
 That is what the suites test, and it is why there are more lines of test than
-of implementation: 68,907 lines across 237 suites against 60,213 lines of
+of implementation: 92,939 lines across 344 suites against 93,678 lines of
 emulator.
 
 ## One table, many readers

@@ -78,7 +78,10 @@ check("the new pid has its own stat file",
           for p in (_after - _before)), True)
 
 # ps and the tree must agree about which processes exist
-_ps = {int(x) for x in out("ps -eo pid --no-headers").split()}
+# Less the ps itself, which lists its own process as a real one does.
+_me = out("echo $$").strip()
+_ps = {int(l.split()[0]) for l in out("ps -eo pid=,ppid=,comm=").splitlines()
+       if l.split() and not (l.split()[1] == _me and l.split()[2] == "ps")}
 check("every pid ps lists has a /proc directory", _ps - pid_dirs(), set(),
       "a process with no /proc directory is a process that does not exist")
 
@@ -100,8 +103,10 @@ check("/proc/net/unix renders more than its header",
       len(_unix.splitlines()) > 1, True)
 
 # ------------------------------------------------------------- the glob
+# e2scrub_all is e2fsprogs', php is php-common's session cleaner (in its
+# list on VM 940; the F265 closure installs php-common).
 check("a root glob expands", out("echo /etc/cron.d/*"),
-      "/etc/cron.d/e2scrub_all")
+      "/etc/cron.d/e2scrub_all /etc/cron.d/p2p-backup /etc/cron.d/php")
 check("an unmatched glob is left alone", out("echo /nope/*"), "/nope/*",
       "bash leaves a pattern that matched nothing as it stands")
 _root = out("echo /*")

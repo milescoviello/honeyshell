@@ -75,6 +75,21 @@ def names():
     return [row[0] for row in fs.Shell.ALTERNATIVES]
 
 
+#: Groups whose link this box's admin replaced with a file of their own
+#: (/etc/mysql/my.cnf): the group and /etc/alternatives/<name> stay.
+REPLACED = {"my.cnf"}
+
+
+def t_a_replaced_link_leaves_the_group():
+    s = sh()
+    o, _ = run(s, "test -f /etc/mysql/my.cnf && ! test -L /etc/mysql/my.cnf "
+                  "&& echo file")
+    eq("/etc/mysql/my.cnf is the admin's file", o.strip(), "file")
+    o, _ = run(s, "readlink /etc/alternatives/my.cnf")
+    eq("...and the alternative still points at mariadb.cnf", o.strip(),
+       "/etc/mysql/mariadb.cnf")
+
+
 def t_every_link_the_database_claims_exists():
     """The contradiction this sweep started from."""
     s = sh()
@@ -86,6 +101,8 @@ def t_every_link_the_database_claims_exists():
         if not m:
             continue
         link = m.group(1)
+        if name in REPLACED:
+            continue
         o2, rc2 = run(s, "test -L %s && echo yes" % link)
         eq("%s exists and is a symlink" % link, (o2.strip(), rc2), ("yes", 0))
         tgt, _ = run(s, "readlink %s" % link)
@@ -105,10 +122,20 @@ def t_the_chain_ends_where_the_database_says():
         got, rc = run(s, "readlink /etc/alternatives/%s" % name)
         eq("/etc/alternatives/%s points at the same place" % name,
            got.strip(), want)
-        real, _ = run(s, "readlink -f /usr/bin/%s" % name)
-        # /bin and /usr/bin are the same directory on a merged-usr system.
+        # The link's own path, not /usr/bin/<name>: iptables and
+        # ip6tables install into /usr/sbin, and assuming /usr/bin asked
+        # about a path no Debian box has. And both ends are resolved,
+        # because the chosen target can itself be a link -- iptables-nft
+        # is a relative link to xtables-nft-multi, so stopping after one
+        # hop would call the real chain wrong.
+        link = dict((n, lk) for n, lk, _a, _s in fs.Shell.ALTERNATIVES)[name]
+        if name in REPLACED:
+            continue
+        real, _ = run(s, "readlink -f %s" % link)
+        want_real, _ = run(s, "readlink -f %s" % want)
         eq("resolving the link lands on the target (%s)" % name,
-           real.strip().rsplit("/", 1)[-1], want.rsplit("/", 1)[-1])
+           real.strip().rsplit("/", 1)[-1],
+           want_real.strip().rsplit("/", 1)[-1])
         o2, rc2 = run(s, "test -e %s && echo yes" % want)
         eq("and the target exists (%s)" % want, (o2.strip(), rc2),
            ("yes", 0))
@@ -168,8 +195,10 @@ def t_pager_matches_the_real_debian_output():
 def t_running_the_name_runs_the_target():
     """which found a path that the shell then said did not exist."""
     s = sh()
-    for name, target in (("editor", "nano"), ("pager", "less"),
-                         ("nawk", "awk")):
+    # Not nawk: it is gawk now, which names itself by argv[0] -- `nawk`
+    # bare says "Usage: nawk ..." where `awk` says "Usage: awk ..." (VM 940,
+    # batch 37). It still runs, checked below.
+    for name, target in (("editor", "nano"), ("pager", "less")):
         w, rc = run(s, "command -v %s" % name)
         eq("command -v %s" % name, rc, 0)
         a, rca = run(s, "%s 2>&1 | head -1" % name)
@@ -183,6 +212,12 @@ def t_running_the_name_runs_the_target():
     # so `lzma f` leaves f.lzma where `xz f` leaves f.xz. This loop used to
     # assert the two were interchangeable, which froze that bug in place.
     # t_lzma_writes_the_legacy_container pins the real behaviour.
+    o, rc = run(s, "nawk 2>&1 | head -1")
+    eq("nawk is gawk by its own name", o,
+       "Usage: nawk [POSIX or GNU style options] -f progfile [--] "
+       "file ...\n")
+    o, rc = run(s, "echo a b | nawk '{print $2}'")
+    eq("...and runs programs", o, "b\n")
     w, rc = run(s, "command -v lzma")
     eq("command -v lzma", rc, 0)
     o, _ = run(s, "lzma 2>&1 | head -c1")
@@ -197,7 +232,9 @@ def t_awk_is_a_link_not_a_binary():
     o, rc = run(s, "test -L /usr/bin/awk && echo yes")
     eq("/usr/bin/awk is a symlink", (o.strip(), rc), ("yes", 0))
     o, _ = run(s, "readlink -f /usr/bin/awk")
-    eq("and resolves to mawk", o.strip(), "/usr/bin/mawk")
+    # gawk: mariadb-server depends on it and its priority (10) beats
+    # mawk's (5), measured on VM 940 (refdiff batch 35).
+    eq("and resolves to gawk", o.strip(), "/usr/bin/gawk")
     o, _ = run(s, "ls -l /usr/bin/mawk")
     check("mawk itself is a real binary", o.startswith("-rwx"), o[:40])
     v, rc = run(s, "dpkg-query -W -f '${Version}' mawk")
@@ -284,15 +321,34 @@ def t_setting_an_alternative_moves_the_link():
     check("with dpkg's wording", "not registered" in o, o[:90])
 
 
+def _undate(text):
+    """Blank the wall-clock stamps a tool writes into its own output:
+    iptables-save's ctime and mysqldump's "Dump completed on" line."""
+    text = re.sub(r"\w{3} \w{3}\s+\d+ \d\d:\d\d:\d\d \d{4}", "<date>", text)
+    return re.sub(r"\d{4}-\d\d-\d\d [ \d]\d:\d\d:\d\d", "<date>", text)
+
+
 def alt_binaries():
     """Every alternative name plus its slave links, minus the man pages --
     the slaves are commands too: lzcat and unlzma are how most callers reach
-    xz-utils, and nawk is how a script reaches mawk."""
-    out = []
-    for name, _link, _alts, slaves in fs.Shell.ALTERNATIVES:
-        out.append(name)
-        out.extend(k for k in slaves if not k.endswith(".gz"))
-    return sorted(set(out))
+    xz-utils, and nawk is how a script reaches mawk.
+
+    Paired with the path the alternative actually installs, because not all
+    of them are in /usr/bin: iptables and ip6tables and their save/restore
+    slaves live in /usr/sbin, and assuming /usr/bin for everything asked
+    these six about a path no Debian box has.
+    """
+    out = {}
+    for name, link, _alts, slaves in fs.Shell.ALTERNATIVES:
+        out[name] = link
+        base = link.rsplit("/", 1)[0]
+        for k, v in slaves.items():
+            if not k.endswith(".gz"):
+                # The command is the link's own name: traceroute's slave
+                # "traceroute.sbin" is /usr/sbin/traceroute.
+                _v = v if v.startswith("/") else base + "/" + k
+                out[_v.rsplit("/", 1)[1]] = _v
+    return sorted(out.items())
 
 
 def t_an_alternative_answers_the_same_by_either_spelling():
@@ -303,21 +359,44 @@ def t_an_alternative_answers_the_same_by_either_spelling():
     through to the branch that registers an unknown dropped binary. Anything
     checking that its tool exists by full path got silence and success.
     """
-    for name in alt_binaries():
+    for name, path in alt_binaries():
+        if not path.startswith(("/usr/bin/", "/usr/sbin/")):
+            # php-fpm.sock's link is a socket in /run, not a command: by
+            # name it is not found (127), by path it cannot be executed
+            # (126), on trixie as here.
+            continue
         a, rca = run(sh(), name)
-        b, rcb = run(sh(), "/usr/bin/%s" % name)
+        b, rcb = run(sh(), path)
         eq("%s: same status either way" % name, rcb, rca)
-        eq("%s: same output either way" % name, b, a)
+        # iptables-save stamps its output with the clock, and the two runs
+        # straddle a second often enough to redden the gate at random. The
+        # question here is whether the two spellings answer the same, not
+        # what time it was when they did.
+        eq("%s: same output either way" % name, _undate(b), _undate(a))
 
 
 def t_no_alternative_succeeds_silently():
     """rc 0 with nothing on either stream is the one answer a caller cannot
     act on, and it is what every one of these gave by absolute path."""
-    for name in alt_binaries():
+    for name, _path in alt_binaries():
         if name == "php":
             # php with no operands reads the script from stdin, so an empty
             # stdin really is an empty program: no output, status 0. That is
             # a silent success a real box also gives, not a missing handler.
+            continue
+        if name in ("iptables-restore", "ip6tables-restore", "lzless",
+                    "arptables-restore", "ebtables-restore", "lzmore",
+                    "rmt", "arptables-save", "ebtables-save"):
+            # Measured on VM 940 (batch 37): an empty stdin restores
+            # nothing, and less on an empty stdin pages nothing -- rc 0,
+            # silent.
+            continue
+        if not _path.startswith(("/usr/bin/", "/usr/sbin/")):
+            continue
+        if name == "which":
+            # Measured on a trixie container: `which` with no operands
+            # prints nothing and exits 0. Same shape as php -- a silent
+            # success the real tool also gives.
             continue
         if name in ("pager", "less"):
             # Same shape, and also real. A pager with no file pages its

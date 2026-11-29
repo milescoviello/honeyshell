@@ -80,7 +80,7 @@ def timers():
     for line in R("systemctl list-timers --no-pager")[0].splitlines()[1:]:
         m = re.match(r"^(\w{3} [\d-]+ [\d:]+ UTC)\s+(\S+(?: \S+)?)\s+"
                      r"(\w{3} [\d-]+ [\d:]+ UTC|-)\s+"
-                     r"(\S+(?: \S+)? ago|-)\s+(\S+\.timer)\s+(\S+)$", line)
+                     r"((?:\S+ ){0,3}\S+ ago|-)\s+(\S+\.timer)\s+(\S+)$", line)
         if m:
             rows.append(m.groups())
     return rows
@@ -113,28 +113,91 @@ def t_every_timer_has_fired_on_a_box_this_old():
               "%.0f s vs %.0f s up" % (ts(nxt) - ts(last), up))
 
 
+def t_the_span_format_is_systemds_ladder():
+    """systemd drops the smaller component as the larger one grows.
+
+    Recovered from the guest with `systemd-analyze timestamp @<epoch>`
+    across a dozen magnitudes, because this box printed two components at
+    every scale and nothing said which was right:
+
+        89s -> 1min 29s    29580s -> 8h        259200s -> 3 days
+        3900s -> 1h 5min   90000s -> 1 day 1h  604800s -> 1 week 0 days
+
+    The guest's own readings slip by a second between computing the
+    timestamp and formatting it, so the values below are the exact ones
+    the ladder implies, with the measured strings in the comment.
+    """
+    f = fs.Shell._systemd_span
+    for sec, want in ((59, "59s"), (89, "1min 29s"), (300, "5min"),
+                      (3599, "59min"), (3600, "1h"), (3900, "1h 5min"),
+                      (21599, "5h 59min"), (21600, "6h"),
+                      (29580, "8h"),             # guest: 8h
+                      (89999, "24h"),            # guest: 24h
+                      (90000, "1 day 1h"),       # guest at 89999: 24h
+                      (172799, "1 day 23h"),     # guest: 1 day 23h
+                      (172800, "2 days"),
+                      (597600, "6 days"),        # guest: 6 days
+                      (604800, "1 week 0 days"), # guest: 1 week 0 days
+                      (1300000, "2 weeks 1 day"),
+                      (2592000, "4 weeks 2 days")):
+        check("span(%d) is %r" % (sec, want), f(sec) == want,
+              "got %r" % f(sec))
+    check("a week is singular at one", f(604800).startswith("1 week "), True)
+    check("...and plural above", f(2 * 604800).startswith("2 weeks "), True)
+    check("a day is singular at one",
+          f(604800 + 86400) == "1 week 1 day", "got %r" % f(604800 + 86400))
+
+
 def t_the_columns_agree_with_each_other():
     now = time.time()
     for nxt, left, last, passed, unit, _svc in timers():
         # LEFT is NEXT minus now, PASSED is now minus LAST, both in
         # systemd's short form. Parse them back loosely and compare.
         want = ts(nxt) - now
+        # Tolerance is the grain systemd printed plus a little slack for
+        # the clock moving between the two reads. It used to be a flat 120
+        # seconds, which only held while this box printed two components at
+        # every scale; real systemd prints "21h" for anything inside that
+        # hour, so the parsed value is short by up to the grain.
         check("%s: LEFT matches NEXT" % unit,
-              abs(_span(left) - want) < 120,
-              "%s vs %.0f s" % (left, want))
+              abs(_span(left) - want) < _grain(left) + 120,
+              "%s (grain %ds) vs %.0f s" % (left, _grain(left), want))
         if last != "-":
+            ago = now - ts(last)
             check("%s: PASSED matches LAST" % unit,
-                  abs(_span(passed) - (now - ts(last))) < 120,
-                  "%s vs %.0f s" % (passed, now - ts(last)))
+                  abs(_span(passed) - ago) < _grain(passed) + 120,
+                  "%s (grain %ds) vs %.0f s"
+                  % (passed, _grain(passed), ago))
+
+
+#: What one unit of the smallest component systemd printed is worth. The
+#: format drops the smaller component once the larger is big enough --
+#: "21h" is anywhere in a whole hour, "6 days" anywhere in a whole day --
+#: so a fixed tolerance is wrong by construction. Comparing a truncated
+#: string against an exact delta has to allow exactly what was truncated.
+_UNIT_SEC = {"week": 604800, "weeks": 604800, "day": 86400, "days": 86400,
+             "h": 3600, "min": 60, "s": 1}
 
 
 def _span(text):
-    """systemd's short duration back to seconds."""
+    """systemd's short duration back to seconds.
+
+    Weeks were missing, so "1 week 0 days ago" parsed as zero -- and the
+    regex above accepted at most two words before "ago", so that row was
+    dropped from the table entirely rather than parsed wrong. Both are why
+    this suite reddened at random once a timer's last run drifted past the
+    format's next threshold.
+    """
     total = 0
-    for num, unit in re.findall(r"(\d+)\s*(days?|h|min|s)", text):
-        total += int(num) * {"day": 86400, "days": 86400, "h": 3600,
-                             "min": 60, "s": 1}[unit]
+    for num, unit in re.findall(r"(\d+)\s*(weeks?|days?|h|min|s)", text):
+        total += int(num) * _UNIT_SEC[unit]
     return total
+
+
+def _grain(text):
+    """The precision systemd printed, in seconds."""
+    units = re.findall(r"\d+\s*(weeks?|days?|h|min|s)", text)
+    return _UNIT_SEC[units[-1]] if units else 1
 
 
 # ---------------------------------------------------------------------------
@@ -228,6 +291,7 @@ def t_timers_and_units_are_one_list():
 
 
 TESTS = [t_every_timer_has_fired_on_a_box_this_old,
+         t_the_span_format_is_systemds_ladder,
          t_the_columns_agree_with_each_other,
          t_show_gives_the_same_two_instants,
          t_status_on_the_timer,

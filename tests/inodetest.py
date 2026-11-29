@@ -88,7 +88,9 @@ def t_no_file_has_inode_zero():
     check("find -printf %i produced numbers", len(inos) > 1000, str(len(inos)))
     check("none of them is zero", 0 not in inos,
           "%d zeros" % inos.count(0))
-    check("the lowest is a plausible inode", min(inos) > 1, str(min(inos)))
+    # 1 is the ESP's root, as vfat numbers it: find -xdev lists the mount
+    # point itself and stat sees the mounted root.
+    check("the lowest is a plausible inode", min(inos) >= 1, str(min(inos)))
     # The binaries seeded after the baseline are the ones that had none.
     for p in ("/usr/sbin/init", "/usr/bin/bash", "/usr/bin/systemctl",
               "/usr/sbin/nginx", "/usr/bin/python3"):

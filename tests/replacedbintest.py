@@ -25,10 +25,16 @@ executing a path has always read the file at that path. Only the bare name
 `ps` went to the built-in. Two spellings of one file, and the one an
 attacker types is the one that lied.
 
-Every stock binary in this persona is an ELF stub with no content -- all 413
-of them, checked -- so "content and no ELF header at that path" is an
-unambiguous statement that the file is not the one the package installed.
-Dispatch now runs it.
+The rule that makes this work: a stock file's bytes are known, so bytes that
+are *not* the known ones say the file is not the one the package installed,
+and dispatch runs it.
+
+That used to be simply "has content at all", because every stock binary was
+an ELF stub with no content. Sweep 298 gave eleven of them Debian's real
+script bytes -- egrep is forty-one bytes of shell, not an ELF -- so the rule
+is now "content that is not what the package shipped", which is the same
+statement and a stricter one. Both halves are checked below: a stock script
+still dispatches natively, and an overwritten one runs the attacker's.
 
 What deliberately does *not* change: `command -v`, `which`, `type` and
 `dpkg -S` all still name the path and the owning package, because replacing
@@ -76,18 +82,40 @@ def main():
             if (fs.nodes.get(p) and not fs.nodes[p].is_dir
                 and fs.nodes[p].link is None)]
     check("the persona has binaries", len(real) > 300, True)
-    # If a stock binary ever ships with script content, the rule below
-    # starts misfiring on it -- so the rule's precondition is a check.
+    # The rule's precondition, stated as a check. A stock path may hold
+    # content now, but only Debian's own -- anything else at one of these
+    # paths is a replacement, which is exactly what the rule asserts.
+    try:
+        import scriptdb
+        known = dict(scriptdb.SCRIPTS)
+    except ImportError:                                        # noqa: BLE001
+        known = {}
+    # pkgconfdata carries packages' own files too -- sensible-utils' five
+    # programs, e2scrub, galera_recovery -- byte for byte from trixie.
+    try:
+        import pkgconfdata
+        known.update({p: v[2] for p, v in pkgconfdata.FILES.items()})
+    except ImportError:                                        # noqa: BLE001
+        pass
     scripted = [p for p in real
-                if fs.nodes[p].elf is None and fs.nodes[p].content]
-    check("no stock binary ships as a script", scripted, [])
+                if fs.nodes[p].elf is None and fs.nodes[p].content
+                and known.get(p, "").encode("utf-8")
+                != fs.nodes[p].content]
+    check("no stock path holds bytes the package did not ship", scripted, [])
+    # ...and the eleven that legitimately do are really there, so this is
+    # not passing because the table is empty.
+    shipped = [p for p in real
+               if fs.nodes[p].elf is None and fs.nodes[p].content]
+    check("the stock scripts sweep 298 added are present",
+          len(shipped) >= 11, True)
 
     # -- the headline -------------------------------------------------------
     fs, sh = box()
     sh.run("mkdir -p /root/.x; echo x > /root/.x/miner; "
            "chmod 755 /root/.x/miner; nohup /root/.x/miner &")
     check("ps sees the miner before the swap",
-          sh.run("ps -eo args --no-headers | grep -c /root/.x/miner").strip(),
+          sh.run("ps -eo args --no-headers | grep -c '[/]root/.x/miner'")
+          .strip(),
           "1")
     replace(sh, "/usr/bin/ps")
     check("ps runs what is at /usr/bin/ps", sh.run("ps"), "HIDDEN\n")
@@ -114,8 +142,10 @@ def main():
     # -- an unreplaced neighbour is untouched -------------------------------
     check("top still works", sh.run("top -bn1 | head -1").startswith("top - "),
           True)
+    # top names a task by its comm, as procps does.
     check("...and still sees the miner",
-          "/root/.x/miner" in sh.run("top -bn1"), True)
+          any(l.endswith(" miner") for l in sh.run("top -bn1").splitlines()),
+          True)
 
     # -- it survives the reconnect ------------------------------------------
     # Anti-forensics that undoes itself on the next login is worse than none.
@@ -123,6 +153,21 @@ def main():
     fs2.load_journal(fs.dump_journal())
     sh2 = fakeshell.Shell(vfs=fs2, peer="203.0.113.9", peer_port=44322)
     check("the replacement survives a reconnect", sh2.run("ps"), "HIDDEN\n")
+
+    # -- the same rule on a path that ships as a script ---------------------
+    # egrep is forty-one bytes of Debian shell, not an ELF stub. It must
+    # dispatch natively while those are its bytes, and run the attacker's
+    # the moment they are not -- the whole precondition above, exercised.
+    fs3, sh3 = box()
+    check("a stock script greps before the swap",
+          sh3.run("printf 'abc\\n' | egrep b"), "abc\n")
+    replace(sh3, "/usr/bin/egrep")
+    check("...and runs the replacement after it",
+          sh3.run("printf 'abc\\n' | egrep b"), "HIDDEN\n")
+    check("...by absolute path too",
+          sh3.run("printf 'abc\\n' | /usr/bin/egrep b"), "HIDDEN\n")
+    check("dpkg still owns the replaced script",
+          sh3.run("dpkg -S /usr/bin/egrep").strip(), "grep: /usr/bin/egrep")
 
     # -- the whole toolkit, as it was actually used -------------------------
     fs, sh = box()

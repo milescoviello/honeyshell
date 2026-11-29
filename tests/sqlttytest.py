@@ -135,7 +135,8 @@ def t_the_format_follows_the_terminal():
     check("-B forces batch in an interactive shell",
           "+---" in q(i, "show tables", "-B"), False)
     check("-N drops the header",
-          q(e, "show tables", "-N").splitlines()[0], "wp_commentmeta")
+          # the admin portal's portal_users sorts first
+          q(e, "show tables", "-N").splitlines()[0], "portal_users")
 
 
 def t_the_bait_credential_still_works():

@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""grep kept only the last -e.
 
 Fifty-fifth coherence sweep, found while verifying the kill sweep: a
@@ -30,11 +35,6 @@ Every case below was measured against the real GNU grep on the dev host.
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import sys

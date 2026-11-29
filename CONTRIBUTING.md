@@ -42,11 +42,10 @@ before you trust it.
 ./run-suites.sh
 ```
 
-On a Debian 13 host that should print `suites: 237   unexpected failures: 0
-known: 1` — the one known failure is `scripttest.py`, and
-[docs/testing.md](docs/testing.md#known-failures) says why it is tolerated by
-name rather than skipped. If your change makes those three cases match, take
-`scripttest.py` out of `KNOWN_FAILURES` in the same patch. Anything else failing is either your change or a host that is
+On a Debian 13 host that should print `suites: 344   unexpected failures: 0
+known: 0`. [docs/testing.md](docs/testing.md#known-failures) explains how a
+known failure is tolerated by name rather than skipped, should one ever need
+to be. Anything failing is either your change or a host that is
 not Debian 13; several suites diff against the host's own `bash` and
 coreutils, so on another distribution they report the host's differences and
 not the emulator's.

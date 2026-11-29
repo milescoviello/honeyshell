@@ -193,10 +193,15 @@ def main():
     # moved to socktest because the descriptors are this suite's subject.
     fs, sh = box()
     known = set()
-    for line in sh.run("cat /proc/net/tcp").splitlines()[1:]:
-        f = line.split()
-        if len(f) > 9:
-            known.add(f[9])
+    # tcp AND tcp6: a v6 socket's inode is only in the v6 table, so the
+    # v4-only read counted sshd's [::]:22 descriptor -- and the two
+    # dual-stack exporters' -- as descriptors naming nothing.
+    for _f in ("/proc/net/tcp", "/proc/net/tcp6", "/proc/net/udp",
+               "/proc/net/udp6"):
+        for line in sh.run("cat %s" % _f).splitlines()[1:]:
+            f = line.split()
+            if len(f) > 9:
+                known.add(f[9])
     for line in sh.run("cat /proc/net/unix").splitlines()[1:]:
         f = line.split()
         if len(f) > 6:

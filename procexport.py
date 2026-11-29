@@ -159,7 +159,7 @@ def unwritable():
 
 
 def _write(real, data, atomic=False):
-    """Write a file, optionally by rename so no reader sees it half done.
+    """Write a file in place, so no reader sees it half done.
 
     The refresher rewrites /proc/stat and friends underneath a running
     htop or btop. Opening for truncation means a reader can catch the
@@ -173,14 +173,29 @@ def _write(real, data, atomic=False):
     """
     os.makedirs(os.path.dirname(real), exist_ok=True)
     blob = data if isinstance(data, bytes) else str(data).encode()
-    if not atomic:
-        try:
-            with open(real, "wb") as fh:
-                fh.write(blob)
-        except OSError as exc:
-            _note_unwritable(real, exc)
-            return False
-        return True
+    # `atomic` no longer chooses anything: every write takes the in-place
+    # path below. The non-atomic one was open(real, "wb"), and that is
+    # what made the real btop and fastfetch look dead on the live box.
+    # export() rewrites ~31,700 files per invocation, and on the guest's
+    # ext4 root each O_TRUNC-to-zero arms auto_da_alloc, so every close()
+    # forces block allocation and a flush, and every truncate frees blocks
+    # that `discard` then trims. Measured on the guest, same tree:
+    #
+    #     first export (files new)      2.0 s
+    #     re-export, open(..., "wb")    8.6 - 19.7 s
+    #     re-export on tmpfs            1.6 s
+    #     re-export, compare + in place 1.5 s
+    #
+    # Live, that put 23 s and 51 s between the attacker typing `fastfetch`
+    # and the program starting (2026-10-29 03:31, 2026-10-28 21:26). The
+    # attacker at 21:26 gave up before the first byte came out, and the
+    # journal only said "realtui fastfetch failed: Socket is closed".
+    #
+    # 98% of those files are byte-identical from one export to the next
+    # (31,158 of 31,759), so most calls now cost one read and no write.
+    # The comparison also covers the refresher's hot files at no cost: a
+    # counter that did not move is not rewritten.
+    #
     # In place, in one write, keeping the inode -- not a rename.
     #
     # The rename this replaces did stop the torn reads, but it swapped in
@@ -207,24 +222,31 @@ def _write(real, data, atomic=False):
     # ones, because a write to a regular file holds the inode lock that
     # a read takes shared.
     try:
-        fd = os.open(real, os.O_WRONLY | os.O_CREAT, 0o644)
+        fd = os.open(real, os.O_RDWR | os.O_CREAT, 0o644)
     except OSError as exc:
         _note_unwritable(real, exc)
         return False
     try:
-        n = os.write(fd, blob)
+        # One byte past the new length, so a longer old file never
+        # compares equal and the read also says whether to truncate.
+        old = os.read(fd, len(blob) + 1)
+        if old == blob:
+            return True
+        n = os.pwrite(fd, blob, 0)
         # A short write would tear. It cannot happen for a buffer this
         # size on a regular file, but if it ever did, finishing the job
         # matters more than the tear we already have.
         while n < len(blob):
-            n += os.write(fd, blob[n:])
+            n += os.pwrite(fd, blob[n:], n)
         # Only when the new contents are shorter, so the common case --
         # counters gaining digits, never losing them -- does not pay it.
-        if os.fstat(fd).st_size > len(blob):
+        if len(old) > len(blob):
             os.ftruncate(fd, len(blob))
     except OSError as exc:
+        # No close here: the finally below does it. Closing twice is not
+        # harmless with the refresher thread running -- the second close
+        # can land on a descriptor number that thread was just handed.
         _note_unwritable(real, exc)
-        os.close(fd)
         return False
     finally:
         try:

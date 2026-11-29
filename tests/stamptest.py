@@ -59,8 +59,32 @@ def main():
     # -- the seeded image is internally consistent -----------------------
     v2 = F.VFS()
     bad = [p for p, n in v2.nodes.items()
-           if n.ctime < n.mtime or n.btime > n.mtime or n.btime > n.ctime]
+           if n.ctime < n.mtime or n.btime > n.ctime]
     check("no seeded file is born after it changed", bad[:3], [])
+    # ...but born after it was *built* is normal: dpkg keeps the .deb's
+    # mtime and the inode is born at install (trixie: /usr/bin/ls Modify
+    # 2025-06-04, Birth at the image install). And nothing is born before
+    # the filesystem itself.
+    _ls = v2.nodes["/usr/bin/ls"]
+    check("a packaged binary is born after its build date",
+          _ls.btime > _ls.mtime, True)
+    _rb = v2.nodes["/"].btime
+    check("nothing seeded is born before / (bar the ESP's FAT root)",
+          [p for p, n in v2.nodes.items()
+           if n.btime < _rb and p != "/boot/efi"][:3], [])
+    # A file dpkg unpacked keeps the .deb's whole-second mtime and is born,
+    # then changed a moment later, at the install (trixie: nginx.conf m
+    # 2026-11-18 17:29:52.000000000, b and c 2026-11-23, c - b ~0.1 s).
+    import pkgconfdata
+    check("dpkg-unpacked conffiles: whole-second mtime, born after it, "
+          "changed 0.04-0.18 s after birth",
+          [p for p in pkgconfdata.FILES if p in v2.nodes and not (
+              v2.nodes[p].mtime == int(v2.nodes[p].mtime)
+              and v2.nodes[p].btime > v2.nodes[p].mtime
+              # float sums: 0.04 exactly can come out a hair under
+              and 0.04 - 1e-6 <= v2.nodes[p].ctime - v2.nodes[p].btime
+              <= 0.18 + 1e-6)][:3],
+          [])
 
     # A box that logs people in has read /etc/passwd since it wrote it.
     n = v2.nodes["/etc/passwd"]

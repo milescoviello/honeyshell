@@ -175,8 +175,8 @@ out, _e, _rc = run(sh, "dpkg -S /usr/bin/w")
 check("w still belongs to procps", out.strip(), "procps: /usr/bin/w",
       "the fix must not move files between packages")
 out, _e, _rc = run(sh, "dpkg -L util-linux-extra")
-check("util-linux-extra still ships utmpdump",
-      "/usr/bin/utmpdump" in out, True)
+check("util-linux-extra ships no utmpdump (trixie, refdiff batch 14)",
+      "/usr/bin/utmpdump" in out, False)
 check("...and still does not ship last",
       "/usr/bin/last" in out, False,
       "the half of the earlier note that was checked, and is right")

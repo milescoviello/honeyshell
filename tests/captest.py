@@ -14,7 +14,7 @@ Measured against the guest on 2026-08-24:
   does not run polkit while the guest does. `find -perm` tracks a chmod in
   both directions, so find, ls -l and stat cannot drift.
 
-  Capabilities did not exist. The guest has libcap2-bin 1:2.75-10+deb13u1+b1
+  Capabilities did not exist. The guest has libcap2-bin 1:2.75-10+deb13u1+b3
   with getcap, setcap, capsh and getpcaps in /usr/sbin; the persona had
   neither the package nor the binaries, so `getcap -r / 2>/dev/null` -- which
   sits directly beside `find / -perm -4000` in every privesc script --
@@ -59,20 +59,29 @@ GUEST_SUID = (
     "/usr/bin/chfn", "/usr/bin/chsh", "/usr/bin/gpasswd", "/usr/bin/mount",
     "/usr/bin/newgrp", "/usr/bin/passwd", "/usr/bin/su", "/usr/bin/sudo",
     "/usr/bin/umount", "/usr/lib/dbus-1.0/dbus-daemon-launch-helper",
+    # mariadb-server's PAM helper, 4755 on VM 940 (refdiff batch 36).
+    "/usr/lib/mysql/plugin/auth_pam_tool_dir/auth_pam_tool",
     "/usr/lib/openssh/ssh-keysign",
     "/usr/lib/polkit-1/polkit-agent-helper-1",
 )
 #: ...minus the one that belongs to polkit, which this persona does not run.
-PERSONA_SUID_OMITS = ("/usr/lib/polkit-1/polkit-agent-helper-1",)
+# None now: polkitd is the cloud image's and installed here (refdiff batch
+# 35), so its helper is on the disk as on the guest -- though, as there,
+# nothing runs polkitd until D-Bus asks for it.
+PERSONA_SUID_OMITS = ()
 #: `find / -perm -2000 -type f` on the guest. The persona adds crontab,
 #: because it installs cron and the guest does not.
 GUEST_SGID = ("/usr/bin/chage", "/usr/bin/expiry", "/usr/bin/ssh-agent",
               "/usr/sbin/unix_chkpwd")
 PERSONA_SGID_ADDS = ("/usr/bin/crontab",)
+#: libutempter0's helper, 2755 root:utmp: tmux pulls the library in with
+#: the admin's `apt install -y git tmux jq` (gitinstdata; VM 940 after the
+#: same install, refdiff 105).
+ADMIN_SGID_ADDS = ("/usr/lib/x86_64-linux-gnu/utempter/utempter",)
 
 #: dpkg -L libcap2-bin, binaries only. All four are in /usr/sbin.
 GUEST_LIBCAP_BINS = ("capsh", "getcap", "getpcaps", "setcap")
-GUEST_LIBCAP_VERSION = "1:2.75-10+deb13u1+b1"
+GUEST_LIBCAP_VERSION = "1:2.75-10+deb13u1+b3"
 #: PATH, measured in three contexts on the guest.
 GUEST_PATH_ROOT = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 GUEST_PATH_USER = "/usr/local/bin:/usr/bin:/bin:/usr/games"
@@ -116,9 +125,9 @@ def main():
     want_suid = tuple(p for p in GUEST_SUID if p not in PERSONA_SUID_OMITS)
     eq("the setuid set is the guest's, less polkit's helper",
        tuple(sorted(suid)), tuple(sorted(want_suid)))
-    eq("the setgid set is the guest's, plus crontab",
+    eq("the setgid set is the guest's, plus crontab and utempter",
        tuple(sorted(sgid)),
-       tuple(sorted(GUEST_SGID + PERSONA_SGID_ADDS)))
+       tuple(sorted(GUEST_SGID + PERSONA_SGID_ADDS + ADMIN_SGID_ADDS)))
     check("this persona really does not run polkit",
           "polkitd" not in root.run("ps -eo comm --no-headers")[0],
           root.run("ps -eo comm --no-headers")[0][:120])

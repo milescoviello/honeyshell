@@ -200,9 +200,12 @@ def main():
                        r"-[0-9a-f]{4}-[0-9a-f]{12}$", p) for p in puuids),
           str(list(zip(parts, puuids))))
     root_uuid = re.search(r'/dev/sda1: UUID="([^"]+)"', blk)
-    check("fstab's root UUID is the one blkid reports",
-          root_uuid and root_uuid.group(1) in s.run("cat /etc/fstab"),
-          root_uuid.group(1) if root_uuid else "")
+    # fstab mounts / by PARTUUID (the cloud image's line, batch 46).
+    root_puuid = re.search(r'/dev/sda1: .*PARTUUID="([^"]+)"', blk)
+    check("fstab's root PARTUUID is the one blkid reports",
+          bool(root_puuid) and ("PARTUUID=%s " % root_puuid.group(1))
+          in s.run("cat /etc/fstab"),
+          root_puuid.group(1) if root_puuid else "")
     lsb = s.run("lsblk")
     for dev in parts:
         check("lsblk knows about %s" % dev,

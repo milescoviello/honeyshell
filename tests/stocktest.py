@@ -170,8 +170,20 @@ def t_nothing_left_speaks_coreutils_wording():
     """Every coreutils program here is implemented, so nothing that falls
     through to the stock answer should sound like one."""
     s = sh()
+    # ...not counting the closure's scripts (F265), which are trixie's own
+    # bytes and run as themselves: blkdeactivate prints "Deactivating
+    # block devices:", as on VM 940.
     stubs = [n for n in sorted(s.fs.stock_bins)
-             if not hasattr(s, "cmd_" + n.replace("-", "_"))]
+             if not hasattr(s, "cmd_" + n.replace("-", "_"))
+             # /usr/bin/[ is test (dispatched to it by path; the name is
+             # the builtin).
+             and n != "["
+             # Measured run bare on VM 940 (closurehelp, batch 37): their
+             # own answer, not the stub's.
+             and n not in fs.closurehelp.NOARGS
+             and not any(_p in fs.closuredata.NODES
+                         and fs.closuredata.NODES[_p][0] == "z"
+                         for _p in ("/usr/bin/" + n, "/usr/sbin/" + n))]
     check("there are stubs to check", len(stubs) > 40, len(stubs))
     check("none of them belongs to coreutils",
           [n for n in stubs if s._owner_of(n) == "coreutils"] == [],
@@ -282,8 +294,10 @@ def t_the_two_debian_commands_we_do_not_ship_are_right_to_be_missing():
                if not any(s.fs.exists(d + "/" + c)
                           for d in ("/usr/bin", "/bin", "/usr/sbin",
                                     "/sbin"))]
-    check("exactly the two known ones", missing == ["lastlog", "nft"],
-          missing)
+    # ...and mesg: trixie ships it in no package (refdiff batch 14 stat'ed
+    # both bin directories), so it is absent here too.
+    check("exactly the three known ones",
+          missing == ["lastlog", "mesg", "nft"], missing)
     check("nftables is not installed, so nft is right to be absent",
           run(s, "dpkg -l nftables | tail -1")[0].strip()[:2] == "un",
           run(s, "dpkg -l nftables | tail -1")[0].strip()[:40])
@@ -292,30 +306,31 @@ def t_the_two_debian_commands_we_do_not_ship_are_right_to_be_missing():
 #: (package, command, first line the real tool prints, does it lead with
 #: its own banner). Measured in a debian:trixie container with the real
 #: packages, run with nothing they can act on. All exit 1.
+# Not nc, screen or vim: the cloud image ships them and this box has them
+# installed and implemented from VM 940 (refdiff batches 35-40), where
+# `nc -z 127.0.0.1 22` reaches sshd and `screen -dmS x` starts a session.
 MISUSE = [
-    ("netcat-openbsd", "nc -z 127.0.0.1 22",
-     "usage: nc [-46CDdFhklNnrStUuvZz] [-I length] [-i interval] [-M ttl]",
-     False),
-    ("screen", "screen -dmS x sleep 1",
-     "Use: screen [-opts] [cmd [args]]", False),
     ("strace", "strace -p 1",
      "strace: must have PROG [ARGS] or -p PID", False),
-    ("socat", "socat TCP-LISTEN:9999 EXEC:/bin/sh",
-     "socat: exactly 2 addresses required (there are 0); "
-     "use option \"-h\" for help", False),
+    # trixie's socat stamps the complaint with the clock and its pid
+    # (VM 940, refdiff batch 27), so this row is a pattern.
+    # Bare: two real addresses make socat listen or connect, as it does.
+    ("socat", "socat",
+     r"re:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d socat\[\d+\] E exactly 2 addresses "
+     r"required \(there are 0\); use option \"-h\" for help", False),
+    # tmux is installed here (the admin's second apt run, gitinstdata) and
+    # answers as VM 940's does with no server running (refdiff 101).
     ("tmux", "tmux ls",
-     "usage: tmux [-2CDlNuVv] [-c shell-command] [-f file] [-L socket-name]",
+     "error connecting to /tmp/tmux-0/default (No such file or directory)",
      False),
     ("gcc", "gcc /tmp/nosuch.c", "gcc: fatal error: no input files", False),
     # protocol 32, not 31. Measured twice in a clean debian:trixie
     # container with rsync 3.4.1+ds1-5+deb13u4 installed: `rsync --version`
     # there says "rsync  version 3.4.1  protocol version 32". 31 is what
     # rsync 3.2 speaks, and this expectation cited no source.
+    # 3.5.0 now: this box installs VM 940's rsync with the F265 closure.
     ("rsync", "rsync -a /tmp/ /var/tmp/",
-     "rsync  version 3.4.1  protocol version 32", True),
-    ("vim", "vim -es /tmp/f",
-     "VIM - Vi IMproved 9.1 (2024 Jan 02, compiled May 23 2025 00:48:59)",
-     True),
+     "rsync  version 3.5.0  protocol version 32", True),
     ("nmap", "nmap -sn 10.0.0.0/24",
      "Nmap version 7.95 ( https://nmap.org )", True),
 ]
@@ -335,7 +350,12 @@ def t_a_misused_tool_speaks_its_own_language():
         out, rc = run(s, cmd)
         name = cmd.split()[0]
         eq("%s: rc" % name, rc, 1)
-        eq("%s: first line" % name, out.splitlines()[0] if out else "", first)
+        _line = out.splitlines()[0] if out else ""
+        if first.startswith("re:"):
+            check("%s: first line" % name,
+                  bool(re.fullmatch(first[3:], _line)), _line)
+        else:
+            eq("%s: first line" % name, _line, first)
         check("%s: no coreutils usage" % name,
               "[OPTION]... [FILE]..." not in out, out[:70])
         check("%s: no coreutils missing operand" % name,
@@ -364,8 +384,10 @@ def t_only_the_tools_that_do_lead_with_a_banner_lead_with_one():
         check("%s: not the generic '<name> <version>' banner" % name,
               not looks_like_a_bare_banner, head[:60])
         if not banner:
+            _f = _first_of(cmd)
             check("%s: goes straight to the complaint" % name,
-                  head == _first_of(cmd), head[:60])
+                  bool(re.fullmatch(_f[3:], head)) if _f.startswith("re:")
+                  else head == _f, head[:60])
 
 
 def t_a_stub_with_no_usage_entry_still_names_itself():

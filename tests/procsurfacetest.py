@@ -330,7 +330,12 @@ def t_proc_holds_exactly_the_processes_ps_reports():
     s = sh()
     proc = sorted(x for x in s.run("ls -d /proc/[0-9]*").replace(
         "/proc/", "").split() if x.isdigit())
-    ps = sorted(x for x in s.run("ps -eo pid=").split() if x.isdigit())
+    # Less the ps itself, which a real ps lists too and which has exited
+    # by the time /proc is read.
+    _me = s.run("echo $$").strip()
+    ps = sorted(l.split()[0] for l in s.run("ps -eo pid=,ppid=,comm=")
+                .splitlines() if l.split() and not (l.split()[1] == _me
+                                                    and l.split()[2] == "ps"))
     check("/proc holds no pid ps denies", sorted(set(proc) - set(ps)), [])
     check("ps names no pid /proc lacks", sorted(set(ps) - set(proc)), [])
     # and none of them is hollow

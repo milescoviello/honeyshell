@@ -211,7 +211,12 @@ check("udevadm still reports a gpt table",
 check("the fstab UUID still resolves",
       r("readlink /dev/disk/by-uuid/%s"
         % r("grep ^UUID= /etc/fstab").split("=", 1)[1].split()[0]),
-      "../../sda1", "changing PARTUUIDs must not disturb by-uuid")
+      "../../nvme0n1p1", "changing PARTUUIDs must not disturb by-uuid "
+      "(the line by UUID is the data disk's; / goes by PARTUUID)")
+check("...and the root's PARTUUID line resolves to sda1",
+      r("readlink /dev/disk/by-partuuid/%s"
+        % r("grep -m1 ^PARTUUID= /etc/fstab").split("=", 1)[1].split()[0]),
+      "../../sda1")
 
 for f in FAILS:
     print(" ", f)

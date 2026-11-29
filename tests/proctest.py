@@ -76,8 +76,13 @@ def eq(name, got, want):
 
 
 def pids(s):
-    out, _ = run(s, "ps -eo pid --no-headers")
-    return [int(x) for x in out.split()]
+    """Every pid ps lists, less the ps itself: a real ps lists its own
+    process too, and that one has exited before anything else reads /proc."""
+    me, _ = run(s, "echo $$")
+    out, _ = run(s, "ps -eo pid=,ppid=,comm=")
+    return [int(l.split()[0]) for l in out.splitlines()
+            if l.split() and not (l.split()[1] == me.strip()
+                                  and l.split()[2] == "ps")]
 
 
 def kthread_pid(s):
@@ -101,7 +106,12 @@ def t_ps_and_proc_list_the_same_pids():
     out, _ = run(s, "ls /proc")
     pr = {int(x) for x in out.split() if x.isdigit()}
     eq("every ps pid is in /proc", sorted(ps - pr), [])
-    eq("every /proc pid is in ps", sorted(pr - ps), [])
+    # ...but ls's own: like ps, which lists itself, `ls /proc` sees the
+    # ls that is running (F92), and that pid is gone once it has exited.
+    extra = sorted(pr - ps)
+    eq("every /proc pid is in ps, but the ls reading it",
+       (len(extra) <= 1, [x for x in extra if s.fs.exists("/proc/%d" % x)]),
+       (True, []))
     check("the table is not trivially small", len(ps) > 10, str(len(ps)))
 
 
@@ -232,14 +242,20 @@ def t_ordinary_argv_is_nul_separated():
 
 # ----------------------------------------------------------------- cwd
 def t_daemons_have_cwd_root():
+    # ...except the workload's jobs, which are not daemons: torchrun runs
+    # from the repository its argv names files in, jupyter from its home
+    # (workload.CWD, F62).
+    import workload
+    jobs = workload.cwd_map()
     s = sh()
     out, _ = run(s, "ps -eo pid,tty --no-headers")
     for line in out.splitlines():
         f = line.split()
         if len(f) < 2 or f[1] != "?":
             continue
+        want = jobs.get(int(f[0]), "/")
         o, _ = run(s, "readlink /proc/%s/cwd" % f[0])
-        eq("cwd of ttyless pid %s is /" % f[0], o.strip(), "/")
+        eq("cwd of ttyless pid %s is %s" % (f[0], want), o.strip(), want)
 
 
 # --------------------------------------------------------------- fd shape
@@ -378,13 +394,18 @@ def t_pgrep_pidof_agree_with_ps():
                   d.strip())
 
 
-def t_proc_self_points_at_our_shell():
+def t_proc_self_points_at_the_reader():
+    """On trixie /proc/self is the process reading it: readlink's own pid,
+    cat's comm. It used to be the shell's (F58)."""
     s = sh()
     a, _ = run(s, "readlink /proc/self")
     b, _ = run(s, "echo $$")
-    eq("/proc/self resolves to our own pid", a.strip(), b.strip())
+    check("/proc/self is not the shell's pid", a.strip() != b.strip(),
+          (a.strip(), b.strip()))
     c, _ = run(s, "cat /proc/self/comm")
-    check("/proc/self/comm is a shell", c.strip() in ("bash", "sh"), c.strip())
+    eq("/proc/self/comm is the reader's", c.strip(), "cat")
+    d, _ = run(s, "cat /proc/$$/comm")
+    eq("...while /proc/$$ is still the shell", d.strip(), "bash")
 
 
 # ---------------------------------------------------------------- signals
@@ -446,7 +467,7 @@ TESTS = [t_ps_and_proc_list_the_same_pids,
          t_loadavg_matches_the_process_table, t_stat_and_uptime_agree,
          t_nproc_matches_cpuinfo, t_status_matches_stat_and_ps,
          t_threads_match_task_dir, t_status_uid_matches_ps_user,
-         t_pgrep_pidof_agree_with_ps, t_proc_self_points_at_our_shell,
+         t_pgrep_pidof_agree_with_ps, t_proc_self_points_at_the_reader,
          t_kill_zero_distinguishes_live_from_dead,
          t_kernel_threads_survive_signals,
          t_killing_a_service_agrees_with_systemctl]

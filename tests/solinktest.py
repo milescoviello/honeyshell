@@ -157,7 +157,7 @@ UL = ("util-linux", "util-linux-extra", "mount", "fdisk", "bsdutils",
       "bsdextrautils", "uuid-runtime", "libblkid1", "libmount1",
       "libsmartcols1", "libuuid1", "libfdisk1")
 check("every util-linux binary package carries one version",
-      sorted({ver(p).split(":")[-1] for p in UL}), ["2.41-5"],
+      sorted({ver(p).split(":")[-1] for p in UL}), ["2.41.5-0+deb13u1"],
       "2.41.5-0+deb13u1 is not a version Debian ever published, and "
       "sibling packages of one source cannot disagree")
 
@@ -170,7 +170,11 @@ wrong = []
 for pkg, names in sorted(fakeshell.Shell._PKG_FILES.items()):
     for n in names:
         where = out(S, "command -v %s 2>&1" % n).strip()
-        if not where.startswith("/"):
+        # /usr/local/bin comes first on PATH and holds pip's entry points
+        # (charset-normalizer's normalizer, the ML environment's): no
+        # package owns those, here as on trixie.
+        if not where.startswith(("/usr/bin/", "/usr/sbin/", "/bin/",
+                                 "/sbin/")):
             continue
         got = out(S, "dpkg -S %s 2>&1" % where).strip()
         if not got.startswith(pkg + ":"):

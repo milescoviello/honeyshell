@@ -298,11 +298,11 @@ for so in sorted(SHARED)[:8] + sorted(PRIVATE):
           "to none while ldd and ldconfig both pointed at them")
     if got:
         pkg = got.split(":")[0]
-        want = pkg + (":amd64" if usr.startswith("/usr/lib/x86_64-linux-gnu/")
-                      else "")
+        want = fakeshell.Shell._dpkg_ma_name(pkg)
         check("...and qualifies %s correctly" % so, got.split(": ")[0], want,
-              "Multi-Arch: same packages carry the architecture; that is "
-              "every package shipping into the multiarch directory")
+              "Multi-Arch: same packages carry the architecture, whatever "
+              "directory they ship into: apt and iptables are plain on the "
+              "guest beside their multiarch libraries (batch 41)")
         listed = out(S, "dpkg -L %s" % pkg).splitlines()
         check("dpkg -L %s lists it back" % pkg, usr in listed, True,
               "-S and -L are two halves of one database")

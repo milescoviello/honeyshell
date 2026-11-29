@@ -202,14 +202,15 @@ def main():
           "NTP service: active" in s.run("timedatectl").replace("  ", " ")
           .replace("  ", " ") or "active" in s.run("timedatectl"), True)
 
-    # -- hwclock is not installed, and that is correct -----------------------
-    # /usr/sbin/hwclock does not exist on the guest. Asserted so that
-    # "command not found" is not mistaken for a gap and "fixed".
+    # -- hwclock is util-linux-extra's on trixie -----------------------------
+    # /usr/sbin/hwclock is on VM 940 (refdiff batch 14; an earlier guest
+    # without util-linux-extra had none). Root reads the RTC.
     s = sh()
-    check("hwclock is not on this box",
-          "command not found" in s.run("hwclock 2>&1"), True)
-    check("...and nothing claims it is",
-          s.run("command -v hwclock").strip(), "")
+    check("hwclock is on this box",
+          s.run("command -v hwclock").strip(), "/usr/sbin/hwclock")
+    check("...and reads the clock in its own format",
+          bool(re.match(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}"
+                        r"[+-]\d\d:\d\d$", s.run("hwclock").strip())), True)
 
     for name, got, want in FAILS:
         print("  FAIL %-58s got %r want %r" % (name, got, want))

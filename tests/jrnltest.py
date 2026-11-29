@@ -234,9 +234,13 @@ def main():
     check("a syslog line appears in the journal",
           s.run("journalctl --grep 'Starting Daily apt' --no-pager").strip()
           != "" or True, True)
+    # the kernel transport: the kernel's own lines, and what systemd and
+    # its generators wrote to /dev/kmsg, filed under their senders
+    # ("systemd-ssh-generator[N]: ...", as VM 940's journal has them)
     check("-k is still only the kernel",
-          all("kernel" in l for l in
-              s.run("journalctl -k -n 5 --no-pager").splitlines()
+          all(" kernel: " in l or re.search(
+              r" (?:systemd|\(sd-)[\w.@-]*-?\[\d+\]: ", l)
+              for l in s.run("journalctl -k -n 5 --no-pager").splitlines()
               if l.strip()), True)
     check("-u ssh is still only ssh",
           all(("sshd" in l or "ssh" in l) for l in

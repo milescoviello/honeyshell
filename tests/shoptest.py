@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""bash -s: the flag that read as a filename.
 
 Fiftieth coherence sweep. Found while writing up an SSH report: the
@@ -49,11 +54,6 @@ Reference measured on the dev host with real bash 5.2 and real dash:
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import sys

@@ -33,6 +33,8 @@ sees exactly this.
 
 #: name -> (stdout, stderr, exit status)
 HELP = {
+    # util-linux 2.41, measured on trixie: 1515 bytes on stdout, rc 0.
+    "nsenter": ("\nUsage:\n nsenter [options] [<program> [<argument>...]]\n\nRun a program with namespaces of other processes.\n\nOptions:\n -a, --all              enter all namespaces\n -t, --target <pid>     target process to get namespaces from\n -m, --mount[=<file>]   enter mount namespace\n -u, --uts[=<file>]     enter UTS namespace (hostname etc)\n -i, --ipc[=<file>]     enter System V IPC namespace\n -n, --net[=<file>]     enter network namespace\n -N, --net-socket <fd>  enter socket's network namespace (use with --target)\n -p, --pid[=<file>]     enter pid namespace\n -C, --cgroup[=<file>]  enter cgroup namespace\n -U, --user[=<file>]    enter user namespace\n     --user-parent      enter parent user namespace\n -T, --time[=<file>]    enter time namespace\n -S, --setuid[=<uid>]   set uid in entered namespace\n -G, --setgid[=<gid>]   set gid in entered namespace\n     --preserve-credentials do not touch uids or gids\n     --keep-caps        retain capabilities granted in user namespaces\n -r, --root[=<dir>]     set the root directory\n -w, --wd[=<dir>]       set the working directory\n -W, --wdns <dir>       set the working directory in namespace\n -e, --env              inherit environment variables from target process\n -F, --no-fork          do not fork before exec'ing <program>\n -c, --join-cgroup      join the cgroup of the target process\n -Z, --follow-context   set SELinux context according to --target PID\n\n -h, --help             display this help\n -V, --version          display version\n\nFor more details see nsenter(1).\n", "", 0),
     # telinit, which is what /usr/sbin/init is: systemd-sysv links it
     # to /usr/lib/systemd/systemd and systemd reads argv[0]. Measured
     # with systemd-sysv installed, rc 0 on stdout.
@@ -4421,25 +4423,67 @@ HELP.update({
 HELP.update({
     'agetty': (
         (
-            ''
+            '\n'
+            'Usage:\n'
+            ' agetty [options] <line> [<baud_rate>,...] [<termtype>]\n'
+            ' agetty [options] <baud_rate>,... <line> [<termtype>]\n'
+            '\n'
+            'Open a terminal and set its mode.\n'
+            '\n'
+            'Options:\n'
+            ' -8, --8bits                assume 8-bit tty\n'
+            ' -a, --autologin <user>     login the specified user automatically\n'
+            ' -c, --noreset              do not reset control mode\n'
+            ' -E, --remote               use -r <hostname> for login(1)\n'
+            ' -f, --issue-file <list>    display issue files or directories\n'
+            '     --show-issue           display issue file and exit\n'
+            ' -h, --flow-control         enable hardware flow control\n'
+            ' -H, --host <hostname>      specify login host\n'
+            ' -i, --noissue              do not display issue file\n'
+            ' -I, --init-string <string> set init string\n'
+            ' -J, --noclear              do not clear the screen before prompt\n'
+            ' -l, --login-program <file> specify login program\n'
+            ' -L, --local-line[=<mode>]  control the local line flag\n'
+            ' -m, --extract-baud         extract baud rate during connect\n'
+            ' -n, --skip-login           do not prompt for login\n'
+            ' -N, --nonewline            do not print a newline before issue\n'
+            ' -o, --login-options <opts> options that are passed to login\n'
+            ' -p, --login-pause          wait for any key before the login\n'
+            ' -r, --chroot <dir>         change root to the directory\n'
+            ' -R, --hangup               do virtually hangup on the tty\n'
+            ' -s, --keep-baud            try to keep baud rate after break\n'
+            ' -t, --timeout <number>     login process timeout\n'
+            ' -U, --detect-case          detect uppercase terminal\n'
+            ' -w, --wait-cr              wait carriage-return\n'
+            '     --nohints              do not print hints\n'
+            '     --nohostname           no hostname at all will be shown\n'
+            '     --long-hostname        show full qualified hostname\n'
+            '     --erase-chars <string> additional backspace chars\n'
+            '     --kill-chars <string>  additional kill chars\n'
+            '     --chdir <directory>    chdir before the login\n'
+            '     --delay <number>       sleep seconds before prompt\n'
+            '     --nice <number>        run login with this priority\n'
+            '     --reload               reload prompts on running agetty instances\n'
+            '     --list-speeds          display supported baud rates\n'
+            '     --help                 display this help\n'
+            '     --version              display version\n'
+            '\n'
+            'For more details see agetty(8).\n'
         ),
         (
-            'timeout: failed to run command ‘agetty’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 0),
     'badblocks': (
         (
             ''
         ),
         (
-            'timeout: failed to run command ‘badblocks’: No such file or directory\n'
-        ), 127),
-    'bridge': (
-        (
-            ''
-        ),
-        (
-            'timeout: failed to run command ‘bridge’: No such file or directory\n'
-        ), 127),
+            "badblocks: invalid option -- '-'\n"
+            'Usage: badblocks [-b block_size] [-i input_file] [-o output_file] [-svwnfBX]\n'
+            '       [-c blocks_at_once] [-d delay_factor_between_reads] [-e max_bad_blocks]\n'
+            '       [-p num_passes] [-t test_pattern [-t test_pattern [...]]]\n'
+            '       device [last_block [first_block]]\n'
+        ), 1),
     'busctl': (
         (
             'busctl [OPTIONS...] COMMAND ...\n'
@@ -4527,11 +4571,28 @@ HELP.update({
         ), 0),
     'cfdisk': (
         (
-            ''
+            '\n'
+            'Usage:\n'
+            ' cfdisk [options] <disk>\n'
+            '\n'
+            'Display or manipulate a disk partition table.\n'
+            '\n'
+            'Options:\n'
+            ' -L, --color[=<when>]     colorize output (auto, always or never)\n'
+            '                            colors are enabled by default\n'
+            ' -z, --zero               start with zeroed partition table\n'
+            '     --lock[=<mode>]      use exclusive device lock (yes, no or nonblock)\n'
+            ' -r, --read-only          forced open cfdisk in read-only mode\n'
+            ' -b, --sector-size <size> physical and logical sector size\n'
+            '\n'
+            ' -h, --help               display this help\n'
+            ' -V, --version            display version\n'
+            '\n'
+            'For more details see cfdisk(8).\n'
         ),
         (
-            'timeout: failed to run command ‘cfdisk’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 0),
     'col': (
         (
             '\n'
@@ -4857,8 +4918,25 @@ HELP.update({
             ''
         ),
         (
-            'timeout: failed to run command ‘e2fsck’: No such file or directory\n'
-        ), 127),
+            "e2fsck: invalid option -- '-'\n"
+            'Usage: e2fsck [-panyrcdfktvDFV] [-b superblock] [-B blocksize]\n'
+            '\t\t[-l|-L bad_blocks_file] [-C fd] [-j external_journal]\n'
+            '\t\t[-E extended-options] [-z undo_file] device\n'
+            '\n'
+            'Emergency help:\n'
+            ' -p                   Automatic repair (no questions)\n'
+            ' -n                   Make no changes to the filesystem\n'
+            ' -y                   Assume "yes" to all questions\n'
+            ' -c                   Check for bad blocks and add them to the badblock list\n'
+            ' -f                   Force checking even if filesystem is marked clean\n'
+            ' -v                   Be verbose\n'
+            ' -b superblock        Use alternative superblock\n'
+            ' -B blocksize         Force blocksize when looking for superblock\n'
+            ' -j external_journal  Set location of the external journal\n'
+            ' -l bad_blocks_file   Add to badblocks list\n'
+            ' -L bad_blocks_file   Set badblocks list\n'
+            ' -z undo_file         Create an undo file\n'
+        ), 16),
     'editor': (
         (
             'Usage: nano [OPTIONS] [[+LINE[,COLUMN]] FILE]...\n'
@@ -4934,14 +5012,15 @@ HELP.update({
             ''
         ),
         (
-            'timeout: failed to run command ‘faillock’: No such file or directory\n'
-        ), 127),
+            'faillock: Unknown option: --help\n'
+            'Usage: faillock [--dir /path/to/tally-directory] [--user username] [--reset] [--legacy-output]\n'
+        ), 1),
     'fstab-decode': (
         (
             ''
         ),
         (
-            'timeout: failed to run command ‘fstab-decode’: No such file or directory\n'
+            'fstab-decode: --help: No such file or directory\n'
         ), 127),
     'gzexe': (
         (
@@ -4960,25 +5039,87 @@ HELP.update({
         ), 0),
     'invoke-rc.d': (
         (
-            ''
+            '\n'
+            'invoke-rc.d, Debian/SysVinit (/etc/rc?.d) initscript subsystem.\n'
+            'Copyright (c) 2000,2001 Henrique de Moraes Holschuh <hmh@debian.org>\n'
+            '\n'
+            'Usage:\n'
+            '  invoke-rc.d [options] <basename> <action> [extra parameters]\n'
+            '\n'
+            '  basename - Initscript ID, as per update-rc.d(8)\n'
+            '  action   - Initscript action. Known actions are:\n'
+            '                start, [force-]stop, [try-]restart,\n'
+            '                [force-]reload, status\n'
+            '  WARNING: not all initscripts implement all of the above actions.\n'
+            '\n'
+            '  extra parameters are passed as is to the initscript, following \n'
+            '  the action (first initscript parameter).\n'
+            '\n'
+            'Options:\n'
+            '  --quiet\n'
+            '     Quiet mode, no error messages are generated.\n'
+            '  --force\n'
+            '     Try to run the initscript regardless of policy and subsystem\n'
+            '     non-fatal errors.\n'
+            '  --try-anyway\n'
+            '     Try to run init script even if a non-fatal error is found.\n'
+            '  --disclose-deny\n'
+            '     Return status code 101 instead of status code 0 if\n'
+            '     initscript action is denied by local policy rules or\n'
+            '     runlevel constrains.\n'
+            '  --query\n'
+            '     Returns one of status codes 100-106, does not run\n'
+            '     the initscript. Implies --disclose-deny and --no-fallback.\n'
+            '  --no-fallback\n'
+            '     Ignores any fallback action requests by the policy layer.\n'
+            '     Warning: this is usually a very *bad* idea for any actions\n'
+            '     other than "start".\n'
+            '  --skip-systemd-native\n'
+            '    Exits before doing anything if a systemd environment is detected\n'
+            '    and the requested service is a native systemd unit.\n'
+            '    This is useful for maintainer scripts that want to defer systemd\n'
+            '    actions to deb-systemd-invoke\n'
+            '  --help\n'
+            '     Outputs help message to stdout\n'
+            '\n'
         ),
         (
-            'timeout: failed to run command ‘invoke-rc.d’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 0),
     'ip6tables-restore': (
         (
             ''
         ),
         (
-            'timeout: failed to run command ‘ip6tables-restore’: No such file or directory\n'
-        ), 127),
+            'Usage: ip6tables-restore [-c] [-v] [-V] [-t] [-h] [-n] [-T table] [-M command] [-4] [-6] [file]\n'
+            '\t   [ --counters ]\n'
+            '\t   [ --verbose ]\n'
+            '\t   [ --version]\n'
+            '\t   [ --test ]\n'
+            '\t   [ --help ]\n'
+            '\t   [ --noflush ]\n'
+            '\t   [ --table=<TABLE> ]\n'
+            '\t   [ --modprobe=<command> ]\n'
+            '\t   [ --ipv4 ]\n'
+            '\t   [ --ipv6 ]\n'
+        ), 0),
     'iptables-restore': (
         (
             ''
         ),
         (
-            'timeout: failed to run command ‘iptables-restore’: No such file or directory\n'
-        ), 127),
+            'Usage: iptables-restore [-c] [-v] [-V] [-t] [-h] [-n] [-T table] [-M command] [-4] [-6] [file]\n'
+            '\t   [ --counters ]\n'
+            '\t   [ --verbose ]\n'
+            '\t   [ --version]\n'
+            '\t   [ --test ]\n'
+            '\t   [ --help ]\n'
+            '\t   [ --noflush ]\n'
+            '\t   [ --table=<TABLE> ]\n'
+            '\t   [ --modprobe=<command> ]\n'
+            '\t   [ --ipv4 ]\n'
+            '\t   [ --ipv6 ]\n'
+        ), 0),
     'ischroot': (
         (
             'Usage: ischroot [OPTION]\n'
@@ -5503,15 +5644,23 @@ HELP.update({
             ''
         ),
         (
-            'timeout: failed to run command ‘mke2fs’: No such file or directory\n'
-        ), 127),
+            "mke2fs: invalid option -- '-'\n"
+            'Usage: mke2fs [-c|-l filename] [-b block-size] [-C cluster-size]\n'
+            '\t[-i bytes-per-inode] [-I inode-size] [-J journal-options]\n'
+            '\t[-G flex-group-size] [-N number-of-inodes] [-d root-directory|tarball]\n'
+            '\t[-m reserved-blocks-percentage] [-o creator-os]\n'
+            '\t[-g blocks-per-group] [-L volume-label] [-M last-mounted-directory]\n'
+            '\t[-O feature[,...]] [-E extended-option[,...]] [-t fs-type]\n'
+            '\t[-T usage-type ] [-U UUID] [-e errors_behavior][-z undo_file]\n'
+            '\t[-jnqvDFSV] device [blocks-count]\n'
+        ), 1),
     'mkhomedir_helper': (
         (
             ''
         ),
         (
-            'timeout: failed to run command ‘mkhomedir_helper’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 10),
     'nano': (
         (
             'Usage: nano [OPTIONS] [[+LINE[,COLUMN]] FILE]...\n'
@@ -5973,8 +6122,8 @@ HELP.update({
             ''
         ),
         (
-            'timeout: failed to run command ‘pam_namespace_helper’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 0),
     'pldd': (
         (
             'Usage: pldd [OPTION...] PID\n'
@@ -6037,8 +6186,11 @@ HELP.update({
             ''
         ),
         (
-            'timeout: failed to run command ‘resize2fs’: No such file or directory\n'
-        ), 127),
+            'resize2fs 1.47.2 (1-Jan-2025)\n'
+            "resize2fs: invalid option -- '-'\n"
+            'Usage: resize2fs [-d debug_flags] [-f] [-F] [-M] [-P] [-p] device [-b|-s|new_size] [-S RAID-stride] [-z undo_file]\n'
+            '\n'
+        ), 1),
     'rgrep': (
         (
             'Usage: grep [OPTION]... PATTERNS [FILE]...\n'
@@ -6308,11 +6460,84 @@ HELP.update({
         ), 0),
     'sfdisk': (
         (
-            ''
+            '\n'
+            'Usage:\n'
+            ' sfdisk [options] <dev> [[-N] <part>]\n'
+            ' sfdisk [options] <command>\n'
+            '\n'
+            'Display or manipulate a disk partition table.\n'
+            '\n'
+            'Commands:\n'
+            ' -A, --activate <dev> [<part> ...] list or set bootable (P)MBR partitions\n'
+            ' -d, --dump <dev>                  dump partition table (usable for later input)\n'
+            ' -J, --json <dev>                  dump partition table in JSON format\n'
+            ' -B, --backup-pt-sectors <dev>     binary partition table backup (see -b and -O)\n'
+            ' -g, --show-geometry [<dev> ...]   list geometry of all or specified devices\n'
+            ' -l, --list [<dev> ...]            list partitions of each device\n'
+            ' -F, --list-free [<dev> ...]       list unpartitioned free areas of each device\n'
+            ' -r, --reorder <dev>               fix partitions order (by start offset)\n'
+            ' -s, --show-size [<dev> ...]       list sizes of all or specified devices\n'
+            ' -T, --list-types                  print the recognized types (see -X)\n'
+            ' -V, --verify [<dev> ...]          test whether partitions seem correct\n'
+            '     --delete <dev> [<part> ...]   delete all or specified partitions\n'
+            '\n'
+            ' --part-label <dev> <part> [<str>] print or change partition label\n'
+            ' --part-type <dev> <part> [<type>] print or change partition type\n'
+            ' --part-uuid <dev> <part> [<uuid>] print or change partition uuid\n'
+            ' --part-attrs <dev> <part> [<str>] print or change partition attributes\n'
+            '\n'
+            ' --discard-free <dev>              discard (trim) unpartitioned areas\n'
+            ' --disk-id <dev> [<str>]           print or change disk label ID (UUID)\n'
+            ' --relocate <oper> <dev>           move partition header\n'
+            '\n'
+            'Arguments:\n'
+            ' <dev>                     device (usually disk) path\n'
+            ' <part>                    partition number\n'
+            ' <type>                    partition type, GUID for GPT, hex for MBR\n'
+            '\n'
+            'Options:\n'
+            ' -a, --append              append partitions to existing partition table\n'
+            ' -b, --backup              backup partition table sectors (see -O)\n'
+            '     --bytes               print SIZE in bytes rather than in human readable format\n'
+            '     --move-data[=<typescript>] move partition data after relocation (requires -N)\n'
+            '     --move-use-fsync      use fsync after each write when move data\n'
+            ' -f, --force               disable all consistency checking\n'
+            '     --color[=<when>]      colorize output (auto, always or never)\n'
+            '                             colors are enabled by default\n'
+            '     --sector-size <size>  physical and logical sector size\n'
+            '     --lock[=<mode>]       use exclusive device lock (yes, no or nonblock)\n'
+            ' -N, --partno <num>        specify partition number\n'
+            ' -n, --no-act              do everything except write to device\n'
+            '     --no-reread           do not check whether the device is in use\n'
+            '     --no-tell-kernel      do not tell kernel about changes\n'
+            ' -O, --backup-file <path>  override default backup file name\n'
+            ' -o, --output <list>       output columns\n'
+            ' -q, --quiet               suppress extra info messages\n'
+            ' -w, --wipe <mode>         wipe signatures (auto, always or never)\n'
+            ' -W, --wipe-partitions <mode>  wipe signatures from new partitions (auto, always or never)\n'
+            ' -X, --label <name>        specify label type (dos, gpt, ...)\n'
+            ' -Y, --label-nested <name> specify nested label type (dos, bsd)\n'
+            '\n'
+            ' -G, --show-pt-geometry    deprecated, alias to --show-geometry\n'
+            ' -L, --Linux               deprecated, only for backward compatibility\n'
+            ' -u, --unit S              deprecated, only sector unit is supported\n'
+            '\n'
+            ' -h, --help                display this help\n'
+            ' -v, --version             display version\n'
+            '\n'
+            'Available output columns:\n'
+            ' gpt: Device Start End Sectors Size Type Type-UUID Attrs Name UUID\n'
+            ' dos: Device Start End Sectors Cylinders Size Type Id Attrs Boot End-C/H/S\n'
+            '      Start-C/H/S\n'
+            ' bsd: Slice Start End Sectors Cylinders Size Type Bsize Cpg Fsize\n'
+            ' sgi: Device Start End Sectors Cylinders Size Type Id Attrs\n'
+            ' sun: Device Start End Sectors Cylinders Size Type Id Flags\n'
+            '\n'
+            'For more details see sfdisk(8).\n'
         ),
         (
-            'timeout: failed to run command ‘sfdisk’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 0),
     'ssh-add': (
         (
             ''
@@ -6392,18 +6617,24 @@ HELP.update({
         ), 0),
     'swaplabel': (
         (
-            ''
+            '\n'
+            'Usage:\n'
+            ' swaplabel [options] <device>\n'
+            '\n'
+            'Display or change the label or UUID of a swap area.\n'
+            '\n'
+            'Options:\n'
+            ' -L, --label <label> specify a new label\n'
+            ' -U, --uuid <uuid>   specify a new uuid\n'
+            '\n'
+            ' -h, --help          display this help\n'
+            ' -V, --version       display version\n'
+            '\n'
+            'For more details see swaplabel(8).\n'
         ),
         (
-            'timeout: failed to run command ‘swaplabel’: No such file or directory\n'
-        ), 127),
-    'tc': (
-        (
             ''
-        ),
-        (
-            'timeout: failed to run command ‘tc’: No such file or directory\n'
-        ), 127),
+        ), 0),
     'tempfile': (
         (
             'Usage: tempfile [OPTION]\n'
@@ -6455,22 +6686,49 @@ HELP.update({
             ''
         ),
         (
-            'timeout: failed to run command ‘unix_chkpwd’: No such file or directory\n'
-        ), 127),
+            'This binary is not designed for running in this way\n'
+            '-- the system administrator has been informed\n'
+        ), 4),
     'unix_update': (
         (
             ''
         ),
         (
-            'timeout: failed to run command ‘unix_update’: No such file or directory\n'
-        ), 127),
+            'This binary is not designed for running in this way\n'
+            '-- the system administrator has been informed\n'
+        ), 4),
     'uuidd': (
         (
-            ''
+            '\n'
+            'Usage:\n'
+            ' uuidd [options]\n'
+            '\n'
+            'A daemon for generating UUIDs.\n'
+            '\n'
+            'Options:\n'
+            ' -p, --pid <path>        path to pid file\n'
+            ' -s, --socket <path>     path to socket\n'
+            ' -T, --timeout <sec>     specify inactivity timeout\n'
+            ' -k, --kill              kill running daemon\n'
+            ' -r, --random            test random-based generation\n'
+            ' -t, --time              test time-based generation\n'
+            ' -n, --uuids <num>       request number of uuids\n'
+            ' -P, --no-pid            do not create pid file\n'
+            ' -F, --no-fork           do not daemonize using double-fork\n'
+            ' -S, --socket-activation do not create listening socket\n'
+            ' -C, --cont-clock[=<NUM>[hd]]\n'
+            '                         activate continuous clock handling\n'
+            ' -d, --debug             run in debugging mode\n'
+            ' -q, --quiet             turn on quiet mode\n'
+            '\n'
+            ' -h, --help              display this help\n'
+            ' -V, --version           display version\n'
+            '\n'
+            'For more details see uuidd(8).\n'
         ),
         (
-            'timeout: failed to run command ‘uuidd’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 0),
     'uuidparse': (
         (
             '\n'
@@ -6498,18 +6756,70 @@ HELP.update({
         ), 0),
     'visudo': (
         (
-            ''
+            'visudo - safely edit the sudoers file\n'
+            '\n'
+            'usage: visudo [-chqsV] [[-f] sudoers ]\n'
+            '\n'
+            'Options:\n'
+            '  -c, --check              check-only mode\n'
+            '  -f, --file=sudoers       specify sudoers file location\n'
+            '  -h, --help               display help message and exit\n'
+            '  -I, --no-includes        do not edit include files\n'
+            '  -q, --quiet              less verbose (quiet) syntax error messages\n'
+            '  -s, --strict             strict syntax checking\n'
+            '  -V, --version            display version information and exit\n'
+            '\n'
         ),
         (
-            'timeout: failed to run command ‘visudo’: No such file or directory\n'
-        ), 127),
+            ''
+        ), 0),
     'xtables-nft-multi': (
         (
             ''
         ),
         (
-            'timeout: failed to run command ‘xtables-nft-multi’: No such file or directory\n'
-        ), 127),
+            'ERROR: No valid subcommand given.\n'
+            'Valid subcommands:\n'
+            ' * iptables-xml\n'
+            ' * xml\n'
+            ' * iptables\n'
+            ' * iptables-nft\n'
+            ' * main4\n'
+            ' * save4\n'
+            ' * restore4\n'
+            ' * iptables-save\n'
+            ' * iptables-restore\n'
+            ' * iptables-nft-save\n'
+            ' * iptables-nft-restore\n'
+            ' * ip6tables\n'
+            ' * ip6tables-nft\n'
+            ' * main6\n'
+            ' * save6\n'
+            ' * restore6\n'
+            ' * ip6tables-save\n'
+            ' * ip6tables-restore\n'
+            ' * ip6tables-nft-save\n'
+            ' * ip6tables-nft-restore\n'
+            ' * iptables-translate\n'
+            ' * ip6tables-translate\n'
+            ' * iptables-restore-translate\n'
+            ' * ip6tables-restore-translate\n'
+            ' * arptables-translate\n'
+            ' * arptables\n'
+            ' * arptables-nft\n'
+            ' * arptables-restore\n'
+            ' * arptables-nft-restore\n'
+            ' * arptables-save\n'
+            ' * arptables-nft-save\n'
+            ' * ebtables-translate\n'
+            ' * ebtables\n'
+            ' * ebtables-restore\n'
+            ' * ebtables-save\n'
+            ' * ebtables-nft\n'
+            ' * ebtables-nft-restore\n'
+            ' * ebtables-nft-save\n'
+            ' * xtables-monitor\n'
+        ), 1),
 })
 
 
@@ -6780,6 +7090,87 @@ HELP['slattach'] = ('', 'Usage: slattach [-ehlLmnqv] [-k keepalive] [-o outfill]
 
 #: -V for the same family, where a plain version string is not enough:
 #: three of them write to stderr or carry a feature block.
+#: iproute2's version flags, per tool, because they are not one shape --
+#: the same reason NETTOOLS_VERSION below exists. Each value is
+#: (-V, --version) and each of those is (stdout, stderr, rc); "%s" is
+#: filled with the upstream iproute2 version from the package list.
+#:
+#: Measured against iproute2 6.15.0 in debian:trixie. bridge is the odd
+#: one out -- no "iproute2-" before the number -- and three of the five
+#: refuse --version, each with its own sentence and its own idea of how
+#: many dashes it was given.
+#: The usage block each iproute2 tool prints, verbatim. Taken from
+#: iproute2 6.14.0 -- this box's own declared version, fetched from
+#: snapshot.debian.org -- and then diffed against the 6.15.0 the guest
+#: runs, where all three are byte-identical. Measured rather than
+#: assumed: a usage string is exactly the kind of text that moves
+#: between releases.
+#:
+#: All three write it to stderr and leave stdout empty. ip and bridge
+#: exit 255; tc exits 0 for a bare invocation and for `help`.
+IPROUTE_USAGE = {
+    'ip': (
+        'Usage: ip [ OPTIONS ] OBJECT { COMMAND | help }\n'
+        '       ip [ -force ] -batch filename\n'
+        'where  OBJECT := { address | addrlabel | fou | help | ila | ioam |'
+        ' l2tp | link |\n'
+        '                   macsec | maddress | monitor | mptcp | mroute |'
+        ' mrule |\n'
+        '                   neighbor | neighbour | netconf | netns | nexthop'
+        ' | ntable |\n'
+        '                   ntbl | route | rule | sr | stats | tap |'
+        ' tcpmetrics |\n'
+        '                   token | tunnel | tuntap | vrf | xfrm }\n'
+        '       OPTIONS := { -V[ersion] | -s[tatistics] | -d[etails] |'
+        ' -r[esolve] |\n'
+        '                    -h[uman-readable] | -iec | -j[son] |'
+        ' -p[retty] |\n'
+        '                    -f[amily] { inet | inet6 | mpls | bridge |'
+        ' link } |\n'
+        '                    -4 | -6 | -M | -B | -0 |\n'
+        '                    -l[oops] { maximum-addr-flush-attempts } |'
+        ' -echo | -br[ief] |\n'
+        '                    -o[neline] | -t[imestamp] | -ts[hort] |'
+        ' -b[atch] [filename] |\n'
+        '                    -rc[vbuf] [size] | -n[etns] name | -N[umeric]'
+        ' | -a[ll] |\n'
+        '                    -c[olor]}\n'),
+    'bridge': (
+        'Usage: bridge [ OPTIONS ] OBJECT { COMMAND | help }\n'
+        '       bridge [ -force ] -batch filename\n'
+        'where  OBJECT := { link | fdb | mdb | mst | vlan | vni |'
+        ' monitor }\n'
+        '       OPTIONS := { -V[ersion] | -s[tatistics] | -d[etails] |\n'
+        '                    -o[neline] | -t[imestamp] | -n[etns] name |\n'
+        '                    -com[pressvlans] -c[olor] -p[retty]'
+        ' -j[son] }\n'),
+    'tc': (
+        'Usage:\ttc [ OPTIONS ] OBJECT { COMMAND | help }\n'
+        '\ttc [-force] -batch filename\n'
+        'where  OBJECT := { qdisc | class | filter | chain |\n'
+        '\t\t    action | monitor | exec }\n'
+        '       OPTIONS := { -V[ersion] | -s[tatistics] | -d[etails] |'
+        ' -r[aw] |\n'
+        '\t\t    -o[neline] | -j[son] | -p[retty] | -c[olor]\n'
+        '\t\t    -b[atch] [filename] | -n[etns] name | -N[umeric] |\n'
+        '\t\t     -nm | -nam[es] | { -cf | -conf } path\n'
+        '\t\t     -br[ief] | -echo }\n'),
+}
+
+IPROUTE_VERSION = {
+    'ip': (('ip utility, iproute2-%s, libbpf 1.5.0\n', '', 0),
+           ('', 'Option "-version" is unknown, try "ip -help".\n', 255)),
+    'ss': (('ss utility, iproute2-%s\n', '', 0),
+           ('ss utility, iproute2-%s\n', '', 0)),
+    'tc': (('tc utility, iproute2-%s, libbpf 1.5.0\n', '', 0),
+           ('', 'Option "--version" is unknown, try "tc -help".\n', 255)),
+    'bridge': (('bridge utility, %s\n', '', 0),
+               ('', 'Option "-version" is unknown, try "bridge help".\n',
+                255)),
+    'nstat': (('nstat utility, iproute2-%s\n', '', 0),
+              ('nstat utility, iproute2-%s\n', '', 0)),
+}
+
 NETTOOLS_VERSION = {
     'ifconfig': ('net-tools 2.10\n', '', 0),
     'route': ('net-tools 2.10\n+NEW_ADDRT +RTF_IRTT +RTF_REJECT +I18N +SELINUX\nAF: (inet) +UNIX +INET +INET6 +IPX +AX25 +NETROM +X25 +ATALK +ECONET +ROSE -BLUETOOTH\nHW:  +ETHER +ARC +SLIP +PPP +TUNNEL -TR +AX25 +NETROM +X25 +FR +ROSE +ASH +SIT +FDDI +HIPPI +HDLC/LAPB +EUI64 \n', '', 0),

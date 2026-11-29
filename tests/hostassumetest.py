@@ -206,9 +206,8 @@ def t_crypt_still_works_with_the_module_gone():
 def t_shadowtest_verifies_rather_than_skipping_here():
     """The whole point of the change: on this host, whatever its Python, the
     hash checks must actually run."""
-    r = subprocess.run([sys.executable, "-W", "ignore",
-                        os.path.join(HERE, "tests", "shadowtest.py")],
-                       cwd=HERE, capture_output=True, text=True, timeout=300)
+    r = subprocess.run([sys.executable, "-W", "ignore", "shadowtest.py"],
+                       cwd=os.path.join(HERE, "tests"), capture_output=True, text=True, timeout=300)
     tail = (r.stdout or "").strip().splitlines()[-1:] or [""]
     check("shadowtest passes here", r.returncode == 0, tail[0])
     check("shadowtest did not skip the hash checks",

@@ -54,15 +54,15 @@ def main():
     # -- and it creates the uuidd system account. The reference guest has
     # the same package and the same account, and this box had neither the
     # user nor its runtime directory.
+    # The guest's own numbers since F79: uid 101 is uuidd's on both now
+    # that systemd-network is 998, as systemd-sysusers allocates it.
     check("uuidd is in passwd", s.run("getent passwd uuidd").strip(),
-          "uuidd:x:115:115::/run/uuidd:/usr/sbin/nologin")
+          "uuidd:x:101:101::/run/uuidd:/usr/sbin/nologin")
     check("uuidd is in group", s.run("getent group uuidd").strip(),
-          "uuidd:x:115:")
+          "uuidd:x:101:")
     check("id resolves it both ways", s.run("id uuidd").strip(),
-          "uid=115(uuidd) gid=115(uuidd) groups=115(uuidd)")
-    # The numbers are this box's, not the guest's: uid 101 -- what the
-    # guest gave uuidd -- is systemd-network here, so copying the guest
-    # would have put two accounts on one uid.
+          "uid=101(uuidd) gid=101(uuidd) groups=101(uuidd)")
+    # ...and still no two accounts on one uid.
     _pw = [l for l in s.run("cat /etc/passwd").split("\n") if l.count(":") == 6]
     _uids = [l.split(":")[2] for l in _pw]
     check("no two accounts share a uid", len(set(_uids)), len(_uids))
@@ -161,7 +161,8 @@ def main():
           "Unknown database: nosuchdb" in "".join(s._err), True)
     s._err = []
     _o, rc = s.dispatch("getent", ["ethers"], "")
-    check("ethers cannot be enumerated", rc, 1)
+    # glibc getent exits 3 for this, measured on trixie 2026-11-23.
+    check("ethers cannot be enumerated", rc, 3)
     check("...and says which database",
           "Enumeration not supported on ethers" in "".join(s._err), True)
 
@@ -184,7 +185,7 @@ def main():
     # about two packages only.
     check("dpkg -S /etc/security/limits.conf",
           s.run("dpkg -S /etc/security/limits.conf").strip(),
-          "libpam-modules: /etc/security/limits.conf")
+          "libpam-modules:amd64: /etc/security/limits.conf")  # M-A: same, every path (refdiff batch 27)
     check("dpkg -S /etc/default/cron",
           s.run("dpkg -S /etc/default/cron").strip(),
           "cron: /etc/default/cron")
@@ -194,10 +195,11 @@ def main():
     # 12, so one package prints the same shape as a hundred.
     check("dpkg -l bash lines up like the guest's",
           s.run("dpkg -l bash").splitlines()[-1],
-          "ii  bash           5.2.37-2+b9  amd64        GNU Bourne Again SHell")
+          "ii  bash           5.2.37-2+b10 amd64        GNU Bourne Again SHell")
+    # 20250419+deb13u1 is 16 wide: Version widens too.
     check("a long name widens the column, not the rule",
           s.run("dpkg -l ca-certificates").splitlines()[-2],
-          "+++-===============-============-============-"
+          "+++-===============-================-============-"
           + "=" * 33)
     check("and the rule is 33 wide either way",
           s.run("dpkg -l netbase").splitlines()[-2],
@@ -214,10 +216,16 @@ def main():
                         ("adduser", True), ("apt", True),
                         ("bash", False), ("coreutils", False),
                         ("sudo", False)):
+        # The changelogs and copyright, by that rule -- beside whatever
+        # else trixie's own list puts there (README, NEWS.Debian.gz,
+        # examples: refdiff batches 35-37).
         want = ["changelog.gz", "copyright"] if native else [
             "changelog.Debian.gz", "changelog.gz", "copyright"]
+        got = s.run("ls /usr/share/doc/%s" % pkg).split()
         check("/usr/share/doc/%s" % pkg,
-              sorted(s.run("ls /usr/share/doc/%s" % pkg).split()), want)
+              sorted(x for x in got if x in ("changelog.gz",
+                                             "changelog.Debian.gz",
+                                             "copyright")), want)
     check("dpkg -L names the changelog that exists",
           "/usr/share/doc/netbase/changelog.gz"
           in s.run("dpkg -L netbase").split(), True)

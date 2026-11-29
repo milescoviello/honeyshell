@@ -71,7 +71,13 @@ MON = {m: i for i, m in enumerate(calendar.month_abbr) if m}
 
 
 def stamp(line):
-    """Epoch of a syslog line's 'Mon DD HH:MM:SS' prefix, or None."""
+    """Epoch of a syslog line's stamp, or None.
+
+    rsyslog on trixie writes RFC 3339 (`2026-11-19T21:01:21.932634+00:00`);
+    the traditional 'Mon DD HH:MM:SS' is still read, for lines in that shape.
+    """
+    if line and line[:4].isdigit():
+        return F.rsyslog_epoch((line or "").split(" ", 1)[0])
     m = re.match(r"^([A-Z][a-z]{2})\s+(\d+)\s+(\d\d):(\d\d):(\d\d)", line or "")
     if not m:
         return None
@@ -132,26 +138,41 @@ def t_crontab_is_the_real_file():
 
 
 def t_state_file_matches_the_schedule():
-    """logrotate runs inside cron.daily, so the times it records are cron's."""
+    """logrotate runs from logrotate.timer on trixie, so the times it records
+    are the timer's -- not cron's. /etc/cron.daily/logrotate exits at once
+    under systemd ("skip in favour of systemd timer"); pve-ultra, a real
+    trixie, rotates a few minutes past midnight. This suite used to assert
+    cron.daily's 06:25, which is what an older Debian did."""
     s = sh()
     st = state_times(s)
-    daily = crontab_time(s, "daily")
-    weekly = crontab_time(s, "weekly")
-    check("crontab schedules cron.daily at all", daily is not None, True)
-    check("crontab schedules cron.weekly at all", weekly is not None, True)
+    fire = time.localtime(F.LOGROTATE_ANCHOR)
+    want = (fire.tm_hour, fire.tm_min)
+    check("crontab still schedules cron.daily", crontab_time(s, "daily")
+          is not None, True)
     check("state file names syslog", "/var/log/syslog" in st, True)
-    if daily and "/var/log/syslog" in st:
-        t = st["/var/log/syslog"]
-        check("syslog rotated at the cron.daily time", (t.tm_hour, t.tm_min),
-              daily)
-    for f in ("/var/log/auth.log", "/var/log/kern.log"):
+    for f in ("/var/log/syslog", "/var/log/auth.log"):
         if f in st:
             t = st[f]
-            if weekly:
-                check("%s rotated at the cron.weekly time" % f,
-                      (t.tm_hour, t.tm_min), weekly)
+            check("%s rotated at the logrotate.timer time" % f,
+                  (t.tm_hour, t.tm_min), want)
+    for f in ("/var/log/kern.log",):
+        if f in st:
+            t = st[f]
+            check("%s rotated at the logrotate.timer time" % f,
+                  (t.tm_hour, t.tm_min), want)
             check("%s rotated on a Sunday" % f, t.tm_wday, 6)
-
+    lt = s.run("systemctl list-timers logrotate.timer --no-pager")
+    check("list-timers says the same time",
+          time.strftime("%H:%M:%S", fire) in lt, True, )
+    sl = s.run("grep -h logrotate.service /var/log/syslog /var/log/syslog.1")
+    starts = [l for l in sl.splitlines() if "Starting logrotate.service" in l]
+    check("one logrotate run per day in syslog, not two",
+          len(starts), len({l[:10] for l in starts}))
+    check("and the service's own description",
+          all("- Rotate log files" in l for l in starts) and bool(starts),
+          True)
+    check("each run finishes", sl.count("Finished logrotate.service"),
+          len(starts))
 
 def t_the_live_file_starts_at_its_rotation():
     s = sh()
@@ -198,18 +219,25 @@ def t_rotations_do_not_overlap():
 
 
 def t_rotated_mtimes_are_the_rotation_times():
-    """`ls -l` and the content have to tell the same story."""
+    """`ls -l` and the content have to tell the same story.
+
+    A compressed copy keeps the mtime of its last write -- the gzip header
+    says the same -- and its ctime is the run that compressed it, a day
+    after the one that rotated it (delaycompress). VM 940, batch 88:
+    syslog.2.gz "last modified" at its own last line, ctime the run."""
     s = sh()
     st = state_times(s)
     if "/var/log/syslog" not in st:
         return
     rot = time.mktime(st["/var/log/syslog"])
     for n in range(2, 8):
-        got = s.run("stat -c %%Y /var/log/syslog.%d.gz" % n).strip()
-        if got.isdigit():
-            want = rot - (n - 1) * 86400
-            check("syslog.%d.gz mtime is its rotation" % n,
-                  abs(int(got) - want) <= 1, True)
+        got = s.run("stat -c '%%Y %%Z' /var/log/syslog.%d.gz" % n).split()
+        if len(got) == 2:
+            last = stamp(s.run("zcat /var/log/syslog.%d.gz | tail -1" % n))
+            check("syslog.%d.gz mtime is its last line" % n,
+                  bool(last) and abs(int(got[0]) - int(last)) <= 1, True)
+            check("...and its ctime the run that compressed it",
+                  abs(int(got[1]) - (rot - (n - 2) * 86400)) <= 1, True)
     # And the count matches what the config promises.
     cfg = s.run("cat /etc/logrotate.d/rsyslog")
     m = re.search(r"/var/log/syslog\s*\{[^}]*?rotate\s+(\d+)", cfg, re.S)

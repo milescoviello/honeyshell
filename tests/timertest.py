@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Units that are not services.
 
 Sixty-eighth coherence sweep. crontest covered cron; nothing had asked
@@ -42,11 +47,6 @@ Around that:
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import re
@@ -220,8 +220,12 @@ def t_type_filters():
 
 def t_sub_state_matches_the_type():
     s = shell()
-    for t, sub in (("timer", "waiting"), ("socket", "listening"),
-                   ("target", "active"), ("service", "running")):
+    # dbus.socket, the first socket listed, is "running" on trixie -- its
+    # service has it -- where an idle socket says "listening" (measured
+    # 2026-11-23). The first service is apparmor.service, a oneshot that
+    # stays "active (exited)" (VM 940, batch 40).
+    for t, sub in (("timer", "waiting"), ("socket", "running"),
+                   ("target", "active"), ("service", "exited")):
         row = out(s, "systemctl list-units --type=%s --no-legend | head -1" % t)
         check("%s SUB is %s" % (t, sub), sub in row, row[:60])
 
@@ -395,7 +399,8 @@ def t_list_timers_agrees_with_the_unit_files():
         unit = _re.search(r"(\S+\.timer)\b", line)
         if len(stamps) == 2 and unit:
             rows[unit.group(1)] = (stamps[0], stamps[1])
-    eq("all eight timers are listed", len(rows), 8)
+    # nine with php-common's phpsessionclean (VM 940, batch 42)
+    eq("all nine timers are listed", len(rows), 9)
     import time as _t
 
     def _epoch(txt):
@@ -426,7 +431,7 @@ def t_list_timers_agrees_with_the_unit_files():
     # No two land on the same second: systemd spreads them per unit, and
     # three dailies sharing 00:00:00 is what no real box shows.
     secs = [v[0] for v in rows.values()]
-    eq("every NEXT is its own instant", len(set(secs)), 8)
+    eq("every NEXT is its own instant", len(set(secs)), 9)
     # ...and they are not all the boot's second, which is what anchoring
     # everything to BOOT_TS produced.
     tails = {v[0][-2:] for k, v in rows.items()
@@ -436,6 +441,8 @@ def t_list_timers_agrees_with_the_unit_files():
 
 
 def t_system_running_and_state_filters():
+    """is-system-running answers, and --state filters what list-units
+    shows (from the public tree, 2026-11-03)."""
     s = shell()
     eq("system running", s.cmd_systemctl(["is-system-running"]), ("running\n", 0))
     for quiet in ("-q", "--quiet"):

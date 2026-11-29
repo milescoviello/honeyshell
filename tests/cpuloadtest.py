@@ -141,9 +141,19 @@ def col(sh, pid, spec):
 
 
 def hms(text):
-    """00:56:24 -> 3384."""
+    """00:56:24 -> 3384, and top's TIME+ as procps prints it: 'M:SS.hh',
+    then 'H,MM' once that no longer fits."""
+    text = str(text or "0")
+    if "," in text:
+        h, _, m = text.partition(",")
+        try:
+            return int(h) * 3600 + int(m) * 60
+        except ValueError:
+            return None
+    if "." in text:
+        text = text.split(".", 1)[0]
     n = 0
-    for part in str(text or "0").split(":"):
+    for part in text.split(":"):
         try:
             n = n * 60 + int(part)
         except ValueError:

@@ -75,13 +75,21 @@ def eq(name, got, want):
 
 # --- one buffer, three readers ---------------------------------------------
 
+_KMSG_SENDER = re.compile(r" web01 (?:systemd|\(sd-)[\w.@-]*-?\[\d+\]: ")
+
+
 def t_dmesg_and_journalctl_k_carry_the_same_messages():
     s = sh()
     d, _ = run(s, "dmesg -t")
     j, _ = run(s, "journalctl -k")
     dl = [l for l in d.splitlines() if l.strip()]
-    jl = [l.split(" kernel: ", 1)[1] for l in j.splitlines()
-          if " kernel: " in l]
+    # What systemd and its generators wrote to /dev/kmsg early in the boot
+    # is the kernel's buffer and the kernel transport, but journald files
+    # it under its sender -- "web01 systemd[1]: Inserted module 'autofs4'"
+    # on VM 940 (batch 46) -- so the line's text is what follows the host.
+    jl = [(l.split(" kernel: ", 1)[1] if " kernel: " in l
+           else l.split(" web01 ", 1)[1]) for l in j.splitlines()
+          if " kernel: " in l or _KMSG_SENDER.search(l)]
     check("dmesg has a boot to show", len(dl) > 50, len(dl))
     eq("journalctl -k carries every line dmesg does", jl, dl)
 
@@ -93,7 +101,8 @@ def t_journalctl_k_is_kernel_only():
         check("journalctl -k does not print %s lines" % noise,
               noise not in o, [l for l in o.splitlines() if noise in l][:1])
     check("and every line it does print is the kernel's",
-          all(" kernel: " in l for l in o.splitlines()
+          all(" kernel: " in l or _KMSG_SENDER.search(l)
+              for l in o.splitlines()
               if l.strip() and not l.startswith("--")), o[:120])
 
 
@@ -167,15 +176,15 @@ def t_the_boot_has_aged_out_of_the_files():
 
 def t_a_fresh_kernel_message_reaches_all_three():
     s = sh()
-    run(s, "rmmod evdev")
+    run(s, "rmmod button")
     d, _ = run(s, "dmesg | tail -1")
-    check("dmesg has it", "evdev" in d, d[:80])
+    check("dmesg has it", "button" in d, d[:80])
     k, _ = run(s, "tail -1 /var/log/kern.log")
-    check("rsyslog wrote it to kern.log", "evdev" in k, k[:80])
-    y, _ = run(s, "grep -c evdev /var/log/syslog")
+    check("rsyslog wrote it to kern.log", "button" in k, k[:80])
+    y, _ = run(s, "grep -c button /var/log/syslog")
     eq("and to syslog, which this box routes *.* into", y.strip(), "1")
     j, _ = run(s, "journalctl -k | tail -1")
-    check("and the journal has it", "evdev" in j, j[:80])
+    check("and the journal has it", "button" in j, j[:80])
 
 
 def t_the_log_does_not_move():

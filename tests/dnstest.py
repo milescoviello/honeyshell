@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Resolving a name: a crash, and three views that never agreed.
 
 Sixty-first coherence sweep. A miner resolves its pool before it dials
@@ -38,11 +43,6 @@ Reference for output shapes measured against real getent and resolvectl.
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import re
@@ -93,8 +93,10 @@ def t_ping_shapes():
     s = shell()
     eq("literal ip", out(s, "ping -c1 8.8.8.8 | head -1"),
        "PING 8.8.8.8 (8.8.8.8) 56(84) bytes of data.")
+    # localhost has both families in /etc/hosts and getaddrinfo puts ::1
+    # first: trixie prints "PING localhost (::1) 56 data bytes".
     eq("from /etc/hosts", out(s, "ping -c1 localhost | head -1"),
-       "PING localhost (127.0.0.1) 56(84) bytes of data.")
+       "PING localhost (::1) 56 data bytes")
     o = out(s, "ping -c1 nosuchname")
     check("bare unknown name", "Name or service not known" in o, o)
 
@@ -254,9 +256,15 @@ def t_resolvectl_unknown_verb():
 # -- the absent tools stay absent ----------------------------------------
 
 def t_dnsutils_is_not_installed():
-    """dig/host/nslookup are not in a minimal Debian, and must stay gone."""
+    """dig and nslookup are not in the cloud image, and must stay gone.
+
+    host is: the genericcloud image ships bind9-host (VM 940, refdiff batch
+    35), and cloudpkgtest checks that it resolves as getent does.
+    """
     s = shell()
-    for tool in ("dig", "host", "nslookup"):
+    eq("host is bind9-host's", out(s, "command -v host; dpkg -S /usr/bin/host"),
+       "/usr/bin/host\nbind9-host: /usr/bin/host")
+    for tool in ("dig", "nslookup"):
         eq("no %s" % tool, out(s, "command -v %s; echo rc=$?" % tool), "rc=1")
         o = out(s, "%s example.com" % tool)
         check("%s: command not found" % tool, "command not found" in o, o)

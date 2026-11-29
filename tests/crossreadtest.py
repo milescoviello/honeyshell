@@ -240,10 +240,16 @@ check("blkid knows the root and the data filesystem",
       ["/dev/nvme0n1p1", "/dev/sda1"])
 
 fstab, _e, _rc = run(sh, "cat /etc/fstab")
+# / is the cloud image's line, by PARTUUID (VM 940, batch 46); /data the
+# admin's, by filesystem UUID. Each by-uuid link still names its device.
+puuids = dict(re.findall(r'^(/dev/\S+):.*?\bPARTUUID="([^"]+)"', blk, re.M))
+check("fstab mounts / by the PARTUUID blkid reports",
+      ("PARTUUID=%s / " % puuids.get("/dev/sda1", "?")) in fstab, True)
 for dev, mnt in (("/dev/sda1", "/"), ("/dev/nvme0n1p1", "/data")):
     u = uuids.get(dev, "")
-    check("fstab mounts %s by the UUID blkid reports" % mnt,
-          ("UUID=%s" % u) in fstab and u != "", True)
+    if mnt == "/data":
+        check("fstab mounts %s by the UUID blkid reports" % mnt,
+              ("UUID=%s" % u) in fstab and u != "", True)
     o, _e, _rc = run(sh, "ls -l /dev/disk/by-uuid/%s" % u)
     check("...and /dev/disk/by-uuid points at %s" % dev,
           dev.rsplit("/", 1)[-1] in o, True)
@@ -412,11 +418,11 @@ check("the suid survey returns the expected set", suid, [
     "/usr/bin/chfn", "/usr/bin/chsh", "/usr/bin/gpasswd", "/usr/bin/mount",
     "/usr/bin/newgrp", "/usr/bin/passwd", "/usr/bin/su", "/usr/bin/sudo",
     "/usr/bin/umount", "/usr/lib/dbus-1.0/dbus-daemon-launch-helper",
-    "/usr/lib/openssh/ssh-keysign"],
-    "the guest's list is the same eleven plus polkit-agent-helper-1, and "
-    "this persona does not install polkit -- dpkg -l polkitd finds no "
-    "package and /usr/lib/polkit-1 does not exist, so its absence here is "
-    "consistent rather than missing")
+    "/usr/lib/mysql/plugin/auth_pam_tool_dir/auth_pam_tool",
+    "/usr/lib/openssh/ssh-keysign",
+    "/usr/lib/polkit-1/polkit-agent-helper-1"],
+    "the guest's list: polkitd is the cloud image's and installed here too "
+    "(refdiff batch 35), so its setuid helper is on the disk")
 
 # Every file the survey names has to actually carry the bit, or the survey
 # and ls disagree about the same file.
@@ -427,9 +433,12 @@ for f in suid:
 
 o, _e, _rc = run(sh, "find / -perm -2000 -type f 2>/dev/null | sort")
 sgid = [ln for ln in o.split() if ln.startswith("/")]
+# utempter: libutempter0, which tmux pulls in with the admin's second apt
+# run (gitinstdata; VM 940 after the same install, refdiff 105).
 check("and the setgid survey", sgid,
       ["/usr/bin/chage", "/usr/bin/crontab", "/usr/bin/expiry",
-       "/usr/bin/ssh-agent", "/usr/sbin/unix_chkpwd"])
+       "/usr/bin/ssh-agent", "/usr/lib/x86_64-linux-gnu/utempter/utempter",
+       "/usr/sbin/unix_chkpwd"])
 for f in sgid:
     o, _e, _rc = run(sh, "ls -l %s" % f)
     check("ls confirms the setgid bit on %s" % f,

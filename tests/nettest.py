@@ -113,9 +113,19 @@ def main():
           "unrecognized" not in s.run("netstat -tl --numeric-hosts 2>&1"))
     # ...and -4/-6 select a family instead of being ignored.
     _n = lambda c: len([l for l in s.run(c).split("\n") if l.startswith("tcp")])
+    # 4 and 3, not 6 and 1: the two Go exporters are single dual-stack
+    # sockets and live in the v6 table alone, which is what Debian's own
+    # prometheus-node-exporter does (`netstat -lnt` prints
+    # `tcp6  :::9100`). The pair still has to partition the table.
     check("netstat -4 and -6 partition the table",
-          (_n("netstat -tln -4"), _n("netstat -tln -6")) == (6, 1),
+          # ...plus the training job's v4 listeners (workload_sockets)
+          (_n("netstat -tln -4"), _n("netstat -tln -6")) == (
+              4 + len(fs.workload_sockets()[0]), 3),
           "%s" % ((_n("netstat -tln -4"), _n("netstat -tln -6")),))
+    check("...and together they are the whole of it",
+          _n("netstat -tln -4") + _n("netstat -tln -6") == _n("netstat -tln"),
+          "%d + %d != %d" % (_n("netstat -tln -4"), _n("netstat -tln -6"),
+                             _n("netstat -tln")))
 
     # ---- and the rest of net-tools, which had the same fault ------------
     # Every one of the nine answered --help and -V by printing its own
@@ -257,8 +267,13 @@ def main():
 
     ss_p = ports(s.run("ss -tlnp"), 3)
     ns_p = ports(s.run("netstat -tlnp"), 3)
-    tcp_p = sorted({int(l.split()[1].split(":")[1], 16)
-                    for l in s.run("cat /proc/net/tcp").splitlines()[1:]
+    # BOTH tables: a v6 socket is in /proc/net/tcp6 and nowhere else, so
+    # comparing ss against /proc/net/tcp alone stopped being the same
+    # question the moment the exporters became dual-stack. The join an
+    # attacker makes is over the union.
+    tcp_p = sorted({int(l.split()[1].rsplit(":", 1)[1], 16)
+                    for _f in ("/proc/net/tcp", "/proc/net/tcp6")
+                    for l in s.run("cat %s" % _f).splitlines()[1:]
                     if len(l.split()) > 3 and l.split()[3] == "0A"})
     check("ss and netstat list the same listening ports", ss_p == ns_p,
           "%s vs %s" % (ss_p, ns_p))
@@ -365,9 +380,12 @@ def main():
     # parent instead of kthreadd.
     import re as _re
     rows = {}
+    _me = s.run("echo $$").strip()
     for line in s.run("ps -eo pid,ppid,user,comm").splitlines()[1:]:
         f = line.split()
-        if len(f) >= 4:
+        # The ps itself, which a real ps lists too and which has exited by
+        # the time /proc is read.
+        if len(f) >= 4 and not (f[1] == _me and f[3] == "ps"):
             rows[f[0]] = f
     check("ps lists processes", len(rows) > 10, str(len(rows)))
     bad = []
@@ -378,7 +396,9 @@ def main():
         if len(stat) > 3:
             if stat[3] != pp:
                 bad.append("%s stat ppid %s vs ps %s" % (pid, stat[3], pp))
-            if stat[1].strip("()") != comm:
+            # The kernel wraps comm in one pair of parentheses, so
+            # (sd-pam)'s stat field is "((sd-pam))".
+            if stat[1][1:-1] != comm:
                 bad.append("%s stat comm %s vs ps %s" % (pid, stat[1], comm))
         if pcomm != comm:
             bad.append("%s /proc/comm %r vs ps %r" % (pid, pcomm, comm))
@@ -391,11 +411,12 @@ def main():
     check("/proc agrees with ps for every process", not bad,
           "%d disagreements: %s" % (len(bad), bad[:3]))
 
+    # `ls /proc` lists the ls reading it too (F92), which is gone again
+    # by the time anything checks; count the processes that remain.
+    _live = [x for x in s.run("ls /proc").split()
+             if x.isdigit() and s.fs.exists("/proc/" + x)]
     check("there is a /proc directory per process",
-          len([x for x in s.run("ls /proc").split() if x.isdigit()])
-          == len(rows),
-          "%d vs %d" % (len([x for x in s.run("ls /proc").split()
-                             if x.isdigit()]), len(rows)))
+          len(_live) == len(rows), "%d vs %d" % (len(_live), len(rows)))
     orphans = [p for p, f in rows.items()
                if f[1] not in rows and f[1] != "0"]
     check("no process claims a parent that does not exist", not orphans,
@@ -433,8 +454,10 @@ def main():
     check("every unit has a unit file systemctl can cat", not bad, str(bad))
     # aliases (mysql -> mariadb) live under /etc/systemd/system as symlinks,
     # which is where Debian's Alias= directive puts them
+    # ...and an instance (getty@tty1) by its template's file, getty@.service
     bad = [u for u in sorted(fs.Shell._UNITS)
-           if all(s.run("ls %s/%s.service" % (d, u)).strip() == ""
+           if all(s.run("ls %s/%s.service" % (
+               d, u.split("@")[0] + "@" if "@" in u else u)).strip() == ""
                   for d in ("/usr/lib/systemd/system", "/lib/systemd/system",
                             "/etc/systemd/system"))]
     check("every unit has a file on disk", not bad, str(bad))
@@ -525,8 +548,13 @@ def main():
     bare = s.run("ss -H -tln")
     check("ss -H suppresses it",
           not bare.splitlines()[0].startswith("State"), bare[:40])
+    # ...and the rows are the same rows. Not the same bytes: with no
+    # header to size against, trixie's ss sizes the address columns by
+    # their data (`ss -Htln` is "LISTEN 0      80     127.0.0.1:3306
+    # 0.0.0.0:*"), so the fields are compared, not the padding.
     check("and removes exactly the header",
-          bare.strip().splitlines() == plain.strip().splitlines()[1:],
+          [ln.split() for ln in bare.strip().splitlines()]
+          == [ln.split() for ln in plain.strip().splitlines()[1:]],
           bare[:60])
     ux = s.run("ss -x -H")
     check("no Netid header either with -H",
@@ -662,11 +690,20 @@ def main():
         check("...and its MemTotal is /proc/meminfo's",
               abs(float(_mt.group(1)) - int(_pm.group(1)) * 1024) < 2,
               "%s vs %d" % (_mt.group(1), int(_pm.group(1)) * 1024))
-    _d = _o2("curl -s http://127.0.0.1:9400/metrics")
+    # ONE command. GPU utilisation moves, so reading the exporter and
+    # nvidia-smi in two commands compares two instants: this failed in a
+    # gate run with "dcgm 94/28189 vs smi ['91', '28189']" -- the
+    # utilisation had moved three points between the two reads while the
+    # framebuffer, which does not move, matched. The assertion is that
+    # the two readers agree about one instant, so they have to be asked
+    # in one.
+    _both = _o2("curl -s http://127.0.0.1:9400/metrics; echo @@@; "
+                "nvidia-smi --query-gpu=utilization.gpu,memory.used "
+                "--format=csv,noheader,nounits")
+    _d, _, _smi_txt = _both.partition("@@@")
     _du = _re2.search(r'DCGM_FI_DEV_GPU_UTIL\{gpu="0"[^}]*\} (\d+)', _d)
     _dfb = _re2.search(r'DCGM_FI_DEV_FB_USED\{gpu="0"[^}]*\} (\d+)', _d)
-    _smi = _o2("nvidia-smi --query-gpu=utilization.gpu,memory.used "
-               "--format=csv,noheader,nounits").splitlines()
+    _smi = _smi_txt.strip().splitlines()
     check("dcgm-exporter serves GPU metrics", bool(_du), _d[:60])
     if _du and _dfb and _smi:
         _f = _smi[0].split(", ")

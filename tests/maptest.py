@@ -101,7 +101,7 @@ def num(text):
 S = shell()
 
 # --------------------------------------------------------- the maps format
-maps = [l for l in out(S, "cat /proc/self/maps").splitlines() if l.strip()]
+maps = [l for l in out(S, "cat /proc/$$/maps").splitlines() if l.strip()]
 check("maps is more than a handful of lines", len(maps) > 20, True,
       "it was six, for every process on the box")
 bad = [l for l in maps
@@ -193,17 +193,17 @@ check("ldd uses the /lib spelling",
 vsz = num(out(S, "ps -p $$ -o vsz=").strip())
 rss = num(out(S, "ps -p $$ -o rss=").strip())
 status = {}
-for line in out(S, "cat /proc/self/status").splitlines():
+for line in out(S, "cat /proc/$$/status").splitlines():
     if ":" in line:
         k, v = line.split(":", 1)
         status[k.strip()] = v.strip()
-statm = out(S, "cat /proc/self/statm").split()
+statm = out(S, "cat /proc/$$/statm").split()
 smaps_size = num(out(S, "awk -F: '/^Size:/{a+=$2} END{print a}' "
-                        "/proc/self/smaps"))
+                        "/proc/$$/smaps"))
 smaps_rss = num(out(S, "awk -F: '/^Rss:/{a+=$2} END{print a}' "
-                       "/proc/self/smaps"))
+                       "/proc/$$/smaps"))
 rollup = num(out(S, "awk -F: '/^Rss:/{print $2; exit}' "
-                    "/proc/self/smaps_rollup"))
+                    "/proc/$$/smaps_rollup"))
 pmap_tot = num(out(S, "pmap $$ | tail -1"))
 pmap_x = (out(S, "pmap -x $$ | tail -1").split() + ["", "", "", ""])
 
@@ -256,11 +256,11 @@ check("two pids do not share an address space",
 
 # The maps have to hold still within one process.
 check("two reads of one process's maps agree",
-      out(S, "cat /proc/self/maps") == out(S, "cat /proc/self/maps"), True,
+      out(S, "cat /proc/$$/maps") == out(S, "cat /proc/$$/maps"), True,
       "it is the same address space both times")
 
 # ------------------------------------------------------- smaps structure
-sm = out(S, "cat /proc/self/smaps").splitlines()
+sm = out(S, "cat /proc/$$/smaps").splitlines()
 check("smaps is not empty", len(sm) > 20, True,
       "it returned nothing on a box that lists the file in /proc/<pid>")
 blocks = [i for i, l in enumerate(sm) if re.match(r"^[0-9a-f]{12}-", l)]
@@ -288,7 +288,7 @@ for prog, want in (
           "gawk signs its infinities, and += must not evaluate ** on the "
           "way past")
 check("summing a big column does not raise",
-      out(S, "awk '{a+=$1} END{print a}' /proc/self/statm").strip(), "2321",
+      out(S, "awk '{a+=$1} END{print a}' /proc/$$/statm").strip(), "2321",
       "a running total over a column of kilobytes is the whole reason "
       "anybody runs awk")
 

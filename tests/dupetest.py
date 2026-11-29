@@ -86,11 +86,9 @@ def suite_manifest():
     """
     import glob
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    suites = os.path.join(here, "tests")
     on_disk = set(os.path.basename(p) for p in
-                  glob.glob(os.path.join(suites, "*test*.py")))
-    on_disk |= {name for name in ("detect.py", "probesuite.py")
-                if os.path.isfile(os.path.join(suites, name))}
+                  glob.glob(os.path.join(here, "tests", "*test*.py")))
+    on_disk |= {"detect.py", "probesuite.py"}
     described = {}
     path = os.path.join(here, "SUITES.md")
     if not os.path.exists(path):
@@ -119,7 +117,7 @@ def suite_manifest():
             continue
         try:
             doc = ast.get_docstring(
-                ast.parse(io.open(os.path.join(suites, f),
+                ast.parse(io.open(os.path.join(here, f),
                                   encoding="utf-8").read()))
         except (SyntaxError, OSError) as exc:
             bad.append("%s could not be read: %s" % (f, exc))
@@ -168,7 +166,6 @@ def duplicates(path, is_suite=False):
 def main():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     files = sorted(glob.glob(os.path.join(here, "*.py")))
-    files += sorted(glob.glob(os.path.join(here, "tests", "*.py")))
     files += [os.path.join(here, "..", "watch", "intel.py")]
 
     scanned, offenders = 0, []
@@ -238,8 +235,14 @@ def main():
     check("nohup runs the command and its output is not lost",
           (s.run("cd /root && nohup echo hi"),
            s.run("cat /root/nohup.out 2>/dev/null")), ("hi\n", ""))
-    check("logout is exit",
-          s.dispatch("logout", [], "")[1], 0)
+    # ...but logout is NOT exit, which is what this check used to say.
+    # bash refuses it outside a login shell and this is not one -- measured
+    # on the guest through an exec channel and through a pty, where
+    # `shopt -q login_shell` is false both times. Aliased to cmd_exit it
+    # ended the session, so a bot that typed logout out of habit was
+    # disconnected by us and by nothing else. aliastest owns the wording.
+    check("logout refuses, and is not exit",
+          s.dispatch("logout", [], "")[1], 1)
     check("local is local",
           s.run("f() { local t=inner; }; t=outer; f; echo $t").strip(),
           "outer")

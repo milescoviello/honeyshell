@@ -13,9 +13,9 @@ question this sweep asks back.
   - /sys/bus/pci/devices did not exist. lspci reads that directory on a
     real box, so the command listed devices its own data source had never
     heard of.
-  - /sys/class/drm and /dev/dri did not exist either, on a box whose lspci
-    lists a VGA controller and whose kernel log binds bochs-drm to it.
-    `ls /dev/dri` is the GPU question asked without lspci.
+  - /sys/class/drm and /dev/dri do not exist, and must not: the cloud
+    kernel has no DRM (VM 940, batch 93), so neither bochs-drm nor
+    nvidia-drm can bind anything.
   - `dmidecode -t system` printed a two-line header and no data -- the
     standard "what am I running on" -- while /sys/class/dmi/id was fully
     populated. Every -t table is rendered from that same directory now, so
@@ -107,11 +107,13 @@ def t_k_shows_the_drivers():
     check("subsystems are printed", "Subsystem: Red Hat, Inc." in o, o[:120])
     check("and a driver where one is bound",
           "Kernel driver in use: virtio-pci" in o, o[-200:])
+    # The cloud kernel has no DRM (VM 940, batch 93), so bochs-drm is not
+    # there to bind the QEMU VGA: no driver line, no driver link.
     o2, _ = run(s, "lspci -s 00:02.0 -k")
-    check("the display adapter has bochs-drm",
-          "Kernel driver in use: bochs-drm" in o2, o2[:200])
-    o3, _ = run(s, "readlink /sys/bus/pci/devices/0000:00:02.0/driver")
-    check("which sysfs also names", o3.strip().endswith("bochs-drm"), o3)
+    check("the display adapter has no driver on this kernel",
+          "Kernel driver in use" not in o2, o2[:200])
+    o3, rc3 = run(s, "readlink /sys/bus/pci/devices/0000:00:02.0/driver")
+    check("which sysfs agrees", (o3.strip(), rc3 != 0), ("", True))
 
 
 def t_selecting_one_slot():
@@ -124,19 +126,18 @@ def t_selecting_one_slot():
 
 # --- the display device -----------------------------------------------------
 
-def t_a_vga_controller_has_a_drm_device():
+def t_a_vga_controller_has_no_drm_device():
+    """The cloud kernel builds no DRM (CONFIG_DRM not set, no drm.ko: VM
+    940, batch 93), so a display adapter here has no /dev/dri node and
+    /sys/class/drm does not exist."""
     s = sh()
     o, _ = run(s, "lspci | grep -i 'vga\\|3d\\|display'")
     check("there is a display adapter", "VGA compatible controller" in o,
           o[:80])
     o2, rc = run(s, "ls /dev/dri")
-    eq("so /dev/dri exists", rc, 0)
-    check("with a card node", "card0" in o2.split(), o2)
-    o3, _ = run(s, "ls -l /dev/dri/card0")
-    check("which is a character device", o3.startswith("c"), o3[:30])
-    check("at the DRM major", "226," in o3, o3[:60])
-    o4, _ = run(s, "cat /sys/class/drm/card0/dev")
-    eq("and sysfs gives the same numbers", o4.strip(), "226:0")
+    check("and no /dev/dri", rc != 0, o2[:60])
+    o3, rc3 = run(s, "ls /sys/class/drm")
+    check("nor /sys/class/drm", rc3 != 0, o3[:60])
 
 
 def t_no_gpu_is_still_no_gpu():

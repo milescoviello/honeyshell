@@ -437,42 +437,19 @@ check("eth0's attributes are readable through the link",
       out(S, "cat /sys/class/net/eth0/address").strip(),
       out(S, "cat $(readlink -f /sys/class/net/eth0)/address").strip())
 
-# The DRM nodes, which is where fastfetch and btop look for GPUs.
-_drm_bad = out(S, 'for e in /sys/class/drm/card* /sys/class/drm/renderD*; do '
-                  '[ -L "$e" ] || echo "$e"; done')
-check("every DRM node is a link", sorted(_drm_bad.split()), [])
-check("/sys/class/drm/version is a file, not a node",
-      out(S, "cat /sys/class/drm/version").strip(), "drm 1.1.0 20060810",
-      "it is the one entry under /sys/class/drm that is not a device")
-_gpu_slot = out(S, "lspci -D | awk '/NVIDIA/{print $1; exit}'").strip()
-check("card1 hangs off the first NVIDIA slot lspci reports",
-      out(S, "readlink /sys/class/drm/card1").strip(),
-      "../../devices/pci0000:00/%s/drm/card1" % _gpu_slot)
-check("its render node hangs off the same device",
-      out(S, "readlink /sys/class/drm/renderD128").strip(),
-      "../../devices/pci0000:00/%s/drm/renderD128" % _gpu_slot)
-check("a DRM node holds what a real one holds",
-      sorted(out(S, "ls /sys/class/drm/card1").split()),
-      ["dev", "device", "power", "subsystem", "uevent"])
-check("the node's device link points back at the card",
-      out(S, "readlink /sys/class/drm/card1/device").strip(),
-      "../../../%s" % _gpu_slot)
-check("...and its subsystem link points back at the class",
-      out(S, "readlink /sys/class/drm/card1/subsystem").strip(),
-      "../../../../../class/drm")
-check("the PCI device carries both nodes",
-      sorted(out(S, "ls /sys/devices/pci0000:00/%s/drm" % _gpu_slot).split()),
-      ["card1", "renderD128"])
-# sysfs's dev file and the device node in /dev are the same question.
-# `ls -l` prints them in decimal, stat -c %t:%T in hex, so the comparison
-# goes through the listing rather than converting.
-for _n, _min in (("card1", 1), ("renderD128", 128)):
-    check("%s's dev file matches its node in /dev/dri" % _n,
-          out(S, "cat /sys/class/drm/%s/dev" % _n).strip(),
-          out(S, "ls -l /dev/dri/%s | awk '{print $5$6}'" % _n
-              ).strip().replace(",", ":"))
-    check("...and names minor %d" % _min,
-          out(S, "cat /sys/class/drm/%s/dev" % _n).strip(), "226:%d" % _min)
+# No DRM at all: the cloud kernel builds none (VM 940, batch 93: CONFIG_DRM
+# not set, no drm.ko), so neither the QEMU VGA nor the NVIDIA cards have a
+# DRM node -- the cards are /dev/nvidiaN -- and /dev/dri and
+# /sys/class/drm do not exist. Seventeen nodes said otherwise.
+check("no /sys/class/drm on a kernel without DRM",
+      out(S, "ls -d /sys/class/drm 2>&1").strip().endswith(
+          "No such file or directory"), True)
+check("...and no /dev/dri",
+      out(S, "ls -d /dev/dri 2>&1").strip().endswith(
+          "No such file or directory"), True)
+check("the cards are there as /dev/nvidiaN",
+      len(out(S, "ls /dev | grep -c '^nvidia[0-9]'").strip() or "0") > 0
+      and int(out(S, "ls /dev | grep -c '^nvidia[0-9]'").strip()) > 0, True)
 
 # Making the class entry a symlink introduced a failure mode of its own,
 # and the gate caught it: the runtime writers pushed live state through
@@ -643,17 +620,18 @@ for _line in out(C, "cat /proc/consoles").splitlines():
         _missing.append("/sys/class/tty/" + _nm)
 check("every console /proc/consoles names exists", _missing, [],
       "a box cannot have a console on a device that is not there")
-# ...and the tty agetty is sitting on. The name has to come from an
-# argument: 'tty[0-9]*' matches the tty inside "agetty" itself, which on
-# HEAD picked up /dev/tty -- a device that does exist -- and passed while
-# /dev/tty1 was missing.
+# ...and the tty agetty is sitting on, from ps's TTY column: trixie's
+# getty@.service passes "-" for the terminal, so the argv no longer names
+# it (measured: /sbin/agetty -o -- \u --noreset --noclear - linux).
 _gt = ""
-for _tok in out(C, "ps -e -o args= | grep agetty").split():
-    if _tok.startswith("tty") and _tok[3:].isdigit():
-        _gt = _tok
+for _line in out(C, "ps -e -o tty=,comm=").splitlines():
+    _f = _line.split()
+    if len(_f) == 2 and _f[1] == "agetty":
+        _gt = _f[0]
         break
-check("agetty is running on a virtual console", _gt.startswith("tty"), True,
-      "found %r in agetty's arguments" % _gt)
+check("agetty is running on a virtual console",
+      _gt.startswith("tty") and _gt[3:].isdigit(), True,
+      "found %r in agetty's TTY column" % _gt)
 check("...and that console exists as a device node",
       out(C, "test -c /dev/%s && echo y" % (_gt or "nonexistent")).strip(),
       "y", "agetty was on %r" % _gt)

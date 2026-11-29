@@ -25,6 +25,9 @@ Driver 595.84 and CUDA 13.2 were measured together on a real card, so the
 pair is real rather than two plausible numbers put side by side.
 """
 
+import math
+import threading
+
 GPU_COUNT = 8
 GPU_NAME = "NVIDIA GeForce RTX 5090"
 GPU_MEM_MIB = 32607
@@ -61,6 +64,20 @@ GPU_UUIDS = (
     "GPU-2e9c7b14-5a38-4d70-b1c6-98f0a3e5c27b",
     "GPU-b5408d63-c72e-4915-8fa2-31d6b0e97c45",
 )
+
+
+#: The thermal limits `nvidia-smi -q -d TEMPERATURE` reports. Measured on
+#: driver 580.142: the T.Limit rows are headroom relative to the target,
+#: not absolute temperatures, which is why they can read negative.
+GPU_TEMP_TARGET = 84
+GPU_TEMP_SHUTDOWN = 77
+GPU_TEMP_SLOWDOWN = 82
+GPU_TEMP_MAX_OP = 84
+
+
+#: Clocks the dmon view reports, in MHz.
+GPU_MEM_CLOCK = 14001
+GPU_SM_CLOCK = 2580
 
 
 def table_geometry():
@@ -1028,3 +1045,142 @@ HELP_QUERY = {
         '"graphics" or "gr"\n'
         'Graphics Clock\n',
 }
+
+
+# ---- temperature: a thermal model driven by load -------------------------
+#
+# Temperature used to be a function of the clock -- 61 + ((idx*3 + tick) % 9)
+# under load, 31 + ... at idle -- so it moved by up to eight degrees between
+# two reads a second apart and snapped to idle the instant a job died. Both
+# are physical impossibilities, and nvidia-smi is the one place an attacker
+# goes to check whether the box is a box.
+#
+# The model is the one fitted to a measured card: a two-node RC circuit, the
+# die over the heatsink over the room air, driven by the power the cards are
+# drawing (measurements/fit_thermal.py on rtx4070ti-thermal-2026-10-23.csv,
+# residual 0.9 C RMS -- about the resolution of an integer temperature
+# reading). That fit gives the dynamics:
+#
+#   fast mode  0.54 s   the die against its heatsink: most of any step
+#   slow mode  91 s     the heatsink against the air: the tail
+#
+# and the reading lags the die by 1.1 s, because power.draw is an averaged
+# value. Those three numbers are what transfer from the measured card.
+#
+# The GAIN does not. The measured card is a 285 W part; these are 575 W, and
+# a card's steady-state temperature is set by its own cooler. Each persona
+# card keeps the measured time constants and gets its own thermal resistance,
+# chosen so full load settles at a plateau in 70-74 C -- under the 77 C shutdown
+# threshold the persona already reports. Scaling R by s and C by 1/s holds
+# both time constants fixed: a bigger cooler has more mass and less resistance.
+
+THERMAL_FIT = {
+    "Rdh": 0.135412,    # C/W, die -> heatsink
+    "Rha": 0.037445,    # C/W, heatsink -> room air
+    "Cd": 4.0026,       # J/C, die
+    "Ch": 2434.44,      # J/C, heatsink
+    "lag": 1.10,        # s, power.draw trails the die by this much
+}
+GPU_IDLE_W = 18         # idle draw; the card's own idle floor
+DT = 0.02               # s, integrator step: the fast mode is well under 1 s
+_THERMAL_MAX_GAP = 600  # s; a longer silence settles to steady state at once
+_THERMAL = {}           # card index -> [die C, heatsink C, time of last step]
+_THERMAL_LOCK = threading.Lock()
+
+
+def thermal_params(idx):
+    """A persona card's room air, plateau, fan band and scaled network.
+
+    Deterministic in idx. Everything the model needs except the power
+    input, so the same code can be run against a measured card by passing
+    its parameters instead (see the thermal suite).
+    """
+    room = 31 + (idx * 2) % 5               # the persona's idle base, 31..35 C
+    plateau = 70 + (idx * 7) % 5            # full-load settle point, 70..74 C
+    # Full load draws the full cap, so the card's steady state at its cap is
+    # room + cap * r_total. Sizing against (cap - idle) overshot the plateau
+    # by the idle draw times r_total: 71.6 instead of 70 at 100% load.
+    r_total = (plateau - room) / float(GPU_POWER_CAP)
+    s = r_total / (THERMAL_FIT["Rdh"] + THERMAL_FIT["Rha"])
+    return {"room": room, "drift": 0.4, "plateau": plateau,
+            "Rdh": THERMAL_FIT["Rdh"] * s, "Rha": THERMAL_FIT["Rha"] * s,
+            "Cd": THERMAL_FIT["Cd"] / s, "Ch": THERMAL_FIT["Ch"] / s,
+            "fan_floor": 30 + (idx * 3) % 6, "fan_ceil": 62 + (idx * 5) % 9}
+
+
+def room_air(prm, idx, t):
+    """The room drifts slowly: about `drift` C either side over 45 minutes."""
+    return prm["room"] + prm["drift"] * math.sin(
+        2 * math.pi * t / 2700.0 + idx)
+
+
+def thermal_advance(key, prm, idx, now, power_fn):
+    """Move one card's die temperature to `now` and return it, in C.
+
+    power_fn(t) is the card's true power draw at time t, in watts. The die
+    integrates that. The reading nvidia-smi shows is power_fn(now - lag).
+
+    Reads within one moment agree: a second call at the same `now` moves
+    nothing. A card first seen is started at the steady state of the power
+    it is drawing then, not at idle -- otherwise every restart of the
+    service would cool the training job's cards to room temperature while
+    the job still showed 96% utilisation.
+    """
+    with _THERMAL_LOCK:
+        st = _THERMAL.get(key)
+        if st is None:
+            p = power_fn(now)
+            a = room_air(prm, idx, now)
+            st = [a + p * (prm["Rdh"] + prm["Rha"]), a + p * prm["Rha"], now]
+            _THERMAL[key] = st
+            return st[0]
+        t0, Td, Th = st[2], st[0], st[1]
+        if now <= t0:
+            return Td
+        if now - t0 > _THERMAL_MAX_GAP:
+            p = power_fn(now)
+            a = room_air(prm, idx, now)
+            st[0], st[1], st[2] = (a + p * (prm["Rdh"] + prm["Rha"]),
+                                   a + p * prm["Rha"], now)
+            return st[0]
+        t = t0
+        while t < now:
+            h = min(DT, now - t)
+            p = power_fn(t)
+            a = room_air(prm, idx, t)
+            q = (Td - Th) / prm["Rdh"]
+            Td += (p - q) / prm["Cd"] * h
+            Th += (q - (Th - a) / prm["Rha"]) / prm["Ch"] * h
+            t += h
+        st[0], st[1], st[2] = Td, Th, now
+        return Td
+
+
+def _load_fraction(prm, idx, die_c, now):
+    span = max(1.0, prm["plateau"] - room_air(prm, idx, now))
+    return max(0.0, min(1.0, (die_c - room_air(prm, idx, now)) / span))
+
+
+def thermal_reading(prm, idx, now, die_c):
+    """What nvidia-smi prints: the die, whole degrees, with a small ripple.
+
+    The ripple is proportional to how hard the card is working. An idle
+    card reads the same number for a minute, as the measured one did; a
+    loaded card's last digit wanders by one, as the measured one's did
+    (70 -> 71 -> 70 at steady load).
+    """
+    amp = 0.7 * _load_fraction(prm, idx, die_c, now)
+    ripple = (amp * math.sin(2 * math.pi * now / 7.3 + idx)
+              + 0.5 * amp * math.sin(2 * math.pi * now / 2.9 + 2 * idx))
+    return int(round(die_c + ripple))
+
+
+def thermal_fan(prm, idx, die_c, now):
+    """Fan duty, from the room air up to the plateau.
+
+    Idle fans spin at their floor, not zero: the persona's cards are in a
+    chassis with forced air, and that was the call made for them.
+    """
+    frac = _load_fraction(prm, idx, die_c, now)
+    return int(round(prm["fan_floor"]
+                     + (prm["fan_ceil"] - prm["fan_floor"]) * frac))

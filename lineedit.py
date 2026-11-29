@@ -32,6 +32,11 @@ class LineEditor(object):
         self.pending = ""
         self.max_len = max_len
         self.done = False          # ctrl-d on an empty line
+        # (line, pos) -> (word_start, [candidates]); the session supplies
+        # it, because only the shell knows its PATH and its filesystem.
+        self.completer = None
+        self._tabbed = False       # the previous key was an ambiguous Tab
+        self.search = None         # reverse-i-search state while active
 
     # -- helpers ---------------------------------------------------------
     def _redraw(self, old_len, prompt):
@@ -44,6 +49,111 @@ class LineEditor(object):
         if back > 0:
             out += "\b" * back
         return out
+
+    # -- completion ------------------------------------------------------
+    def _complete(self, prompt):
+        """Tab, as readline's complete: a unique match is filled in (with
+        "/" after a directory and a space after anything else), several
+        are extended to their common prefix, and when that adds nothing
+        the bell rings -- and a second Tab lists them."""
+        if self.completer is None:
+            return "\a"
+        try:
+            start, cands = self.completer(self.buf, self.pos)
+        except Exception:                                    # noqa: BLE001
+            return "\a"
+        word = self.buf[start:self.pos]
+        if not cands:
+            return "\a"
+        if len(cands) == 1:
+            fill = cands[0] + ("" if cands[0].endswith("/") else " ")
+            return self._replace_word(start, fill, prompt)
+        pre = cands[0]
+        for c in cands[1:]:
+            while not c.startswith(pre):
+                pre = pre[:-1]
+        if len(pre) > len(word):
+            return self._replace_word(start, pre, prompt)
+        if not self._tabbed:
+            self._tabbed = True
+            return "\a"
+        self._tabbed = False
+        names = [c.rstrip("/").rsplit("/", 1)[-1] + ("/" if c.endswith("/")
+                                                      else "") for c in cands]
+        width = max(len(n) for n in names) + 2
+        per = max(1, 80 // width)
+        rows = ["".join(n.ljust(width) for n in names[k:k + per]).rstrip()
+                for k in range(0, len(names), per)]
+        return ("\r\n" + "\r\n".join(rows) + "\r\n" + prompt + self.buf
+                + "\b" * (len(self.buf) - self.pos))
+
+    def _replace_word(self, start, fill, prompt):
+        old = len(self.buf)
+        self.buf = self.buf[:start] + fill + self.buf[self.pos:]
+        self.pos = start + len(fill)
+        return self._redraw(old, prompt)
+
+    # -- reverse-i-search ---------------------------------------------------
+    def _search_show(self):
+        st = self.search
+        match = self.buf if st["q"] else ""
+        label = "(failed reverse-i-search)" if st["failed"] \
+            else "(reverse-i-search)"
+        line = "%s`%s': %s" % (label, st["q"], match)
+        at = match.find(st["q"]) if st["q"] else 0
+        back = len(match) - max(at, 0)
+        return "\r\x1b[K" + line + ("\b" * back if back > 0 else "")
+
+    def _search_find(self, start):
+        st = self.search
+        for k in range(start - 1, -1, -1):
+            if st["q"] in self.history[k]:
+                st["idx"], st["failed"] = k, False
+                self.buf = self.history[k]
+                self.pos = self.buf.find(st["q"])
+                return
+        st["failed"] = True
+
+    def _search_key(self, ch, prompt, out):
+        st = self.search
+        if ch == "\x12":                       # again: the next older match
+            if st["q"]:
+                self._search_find(st["idx"])
+            out.append(self._search_show())
+            return None
+        if ch in ("\x07", "\x03"):              # ctrl-g / ctrl-c: give up
+            self.buf, self.pos = st["orig"]
+            self.search = None
+            out.append("\r\x1b[K" + prompt + self.buf
+                       + "\b" * (len(self.buf) - self.pos))
+            return "abort"
+        if ch in ("\x7f", "\b"):
+            st["q"] = st["q"][:-1]
+            if st["q"]:
+                self._search_find(len(self.history))
+            else:
+                self.buf, self.pos = st["orig"]
+            out.append(self._search_show())
+            return None
+        if ch in ("\r", "\n"):
+            self.search = None
+            out.append("\r\x1b[K" + prompt + self.buf)
+            return "accept"
+        if ch == ESC or ch < " ":
+            # Escape (or any other control key) ends the search and leaves
+            # the match on the line to edit.
+            self.search = None
+            out.append("\r\x1b[K" + prompt + self.buf
+                       + "\b" * (len(self.buf) - self.pos))
+            return "edit"
+        st["q"] += ch
+        if (not st["failed"] and st["idx"] < len(self.history)
+                and st["q"] in self.buf):
+            self.pos = self.buf.find(st["q"])     # the match still matches
+        else:
+            self._search_find(min(st["idx"] + 1, len(self.history)))
+        out.append(self._search_show())
+        return None
 
     def _hist_up(self, prompt):
         if not self.history:
@@ -155,6 +265,20 @@ class LineEditor(object):
         i = 0
         while i < len(text):
             ch = text[i]
+            if self.search is not None:
+                i += 1
+                done = self._search_key(ch, prompt, out)
+                if done == "accept":
+                    out.append("\r\n")
+                    lines.append(self.buf)
+                    self.buf, self.pos, self.hist_idx = "", 0, None
+                elif done == "edit" and ch == ESC:
+                    # the escape that ended the search is consumed; an
+                    # arrow sequence behind it would follow as its own key
+                    pass
+                continue
+            if ch != "\t":
+                self._tabbed = False
             if ch == ESC:
                 piece, consumed, incomplete = self._escape(text[i + 1:],
                                                            prompt)
@@ -184,6 +308,15 @@ class LineEditor(object):
                 self.pos = 0
                 self.hist_idx = None
                 lines.append(None)              # caller reprints the prompt
+            elif ch == "\x04" and self.buf:    # ctrl-d: delete-char
+                if self.pos < len(self.buf):
+                    old = len(self.buf)
+                    self.buf = self.buf[:self.pos] + self.buf[self.pos + 1:]
+                    out.append(self._redraw(old, prompt))
+            elif ch == "\x12":                  # ctrl-r: reverse-i-search
+                self.search = {"q": "", "orig": (self.buf, self.pos),
+                               "idx": len(self.history), "failed": False}
+                out.append(self._search_show())
             elif ch == "\x04":                  # ctrl-d
                 if not self.buf:
                     self.done = True
@@ -240,8 +373,10 @@ class LineEditor(object):
                                 + self.buf[self.pos:])
                     out.append(self._redraw(old, prompt))
             elif ch == "\t":
-                pass                            # no completion table to offer
-            elif ch >= " " and len(self.buf) < self.max_len:
+                out.append(self._complete(prompt))
+            elif ch >= " " and len(self.buf) >= self.max_len:
+                out.append("\a")               # full: say so, as readline does
+            elif ch >= " ":
                 old = len(self.buf)
                 self.buf = self.buf[:self.pos] + ch + self.buf[self.pos:]
                 self.pos += 1

@@ -213,8 +213,18 @@ def main():
 
     shb = fs.Shell(replay(journal))
     shb.exec_mode = True
+
+    def settled(res):
+        # The reconnect is GAP later, and the nightly backup (03:17) may
+        # fall inside it: then /root/backup.sql really is newer, as it would
+        # be on the box. Between 01:17 and 03:17 UTC every run of this
+        # suite crossed it and failed on a correct answer.
+        out, err, rc = res
+        return ("\n".join(l for l in out.split("\n")
+                          if not l.endswith(" backup.sql")), err, rc)
     for q in QUERIES:
-        check("survives the reconnect: %s" % q, ask(shb, q), before[q])
+        check("survives the reconnect: %s" % q, settled(ask(shb, q)),
+              settled(before[q]))
 
     # ---- and it has to be idempotent ------------------------------------
     b = replay(journal)
@@ -224,7 +234,8 @@ def main():
     shc = fs.Shell(replay(twice, gap=GAP * 2))
     shc.exec_mode = True
     for q in QUERIES[:12]:
-        check("survives a second reconnect: %s" % q, ask(shc, q), before[q])
+        check("survives a second reconnect: %s" % q, settled(ask(shc, q)),
+              settled(before[q]))
 
     # ---- journals written before the new fields still load ---------------
     # There are ~400 of these on the guest; a load that dropped them would

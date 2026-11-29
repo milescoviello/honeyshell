@@ -64,8 +64,10 @@ def main():
           uuid in s.run("blkid /dev/sda1"), True)
     check("findmnt and lsblk agree",
           s.run("lsblk -no UUID /dev/sda1").strip(), uuid)
+    # fstab mounts / by the partition's UUID, as the cloud image does.
     check("findmnt and /etc/fstab agree",
-          ("UUID=" + uuid) in s.run("cat /etc/fstab"), True)
+          ("PARTUUID=" + col(s, "PARTUUID") + " / ")
+          in s.run("cat /etc/fstab"), True)
     check("findmnt and /dev/disk/by-uuid agree",
           s.run("readlink -f /dev/disk/by-uuid/%s" % uuid).strip(),
           "/dev/sda1")
@@ -103,16 +105,19 @@ def main():
           col(s, "OPTIONS"), "rw,relatime,discard,errors=remount-ro")
     check("/tmp splits the same way",
           (col(s, "VFS-OPTIONS", "/tmp"), col(s, "FS-OPTIONS", "/tmp")),
-          ("rw,nosuid,nodev", "rw,nr_inodes=1048576,inode64"))
+          ("rw,nosuid,nodev",
+           "rw,size=%dk,nr_inodes=1048576,inode64" % F.TMPFS_BLOCKS))
 
     # The invariant, over every mount on the box: the two halves of
     # mountinfo reconstruct the /proc/mounts option string exactly, and
     # they share nothing but rw/ro.
-    mounts = {}
+    # A target can carry two mounts (binfmt_misc over its autofs): the
+    # n-th line for a target in one file is the n-th in the other.
+    mounts, nth = {}, {}
     for line in s.run("cat /proc/mounts").splitlines():
         f = line.split()
         if len(f) >= 4:
-            mounts[f[1]] = set(f[3].split(","))
+            mounts.setdefault(f[1], []).append(set(f[3].split(",")))
     seen, bad_union, overlap = 0, [], []
     for line in s.run("cat /proc/self/mountinfo").splitlines():
         f = line.split()
@@ -122,7 +127,10 @@ def main():
         seen += 1
         vfs = set(f[5].split(","))
         sup = set(f[sep + 3].split(",")) if len(f) > sep + 3 else set()
-        if vfs | (sup - {"rw", "ro"}) != mounts.get(f[4], set()):
+        k = nth[f[4]] = nth.get(f[4], -1) + 1
+        want = mounts.get(f[4], [])
+        if vfs | (sup - {"rw", "ro"}) != (want[k] if k < len(want)
+                                          else set()):
             bad_union.append(f[4])
         if (vfs & sup) - {"rw", "ro"}:
             overlap.append(f[4])
@@ -175,7 +183,8 @@ def main():
     def approx(text, kib):
         val = float(text.rstrip("KMGT"))
         unit = {"K": 1, "M": 1024, "G": 1024 ** 2, "T": 1024 ** 3}[text[-1]]
-        return abs(val * unit - kib) < kib * 0.02 + 1024
+        # one decimal place: 1.327T prints as 1.3T, up to 0.05 of a unit
+        return abs(val * unit - kib) < unit * 0.05 + kib * 0.005 + 1024
     check("findmnt's size agrees with df's raw blocks",
           [approx(t, k) for t, k in zip(three, raw)], [True, True, True])
     # findmnt has its own formatter and must not be df -h's string copied.

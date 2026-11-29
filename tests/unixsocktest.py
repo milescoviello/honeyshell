@@ -71,11 +71,18 @@ def proc_unix(sh):
 
 
 def ss_unix(sh, args="-xa"):
-    """`unix  STATE  Recv-Q  Send-Q  <path or *>  <inode>  <peer>`."""
+    """`u_str  STATE  Recv-Q  Send-Q  <path or *>  <inode>  <peer>`.
+
+    The netid is `u_str` or `u_dgr`, not `unix` -- this parser matched on
+    "unix" and sweep 313 corrected the emulator to what the guest's own
+    `ss -xl` prints. netstat is the one that says `unix`, in its Proto
+    column, and netstat_unix below still matches on it: two tools, two
+    names for one socket family.
+    """
     out = []
     for line in sh.run("ss %s" % args).splitlines()[1:]:
         f = line.split()
-        if len(f) >= 6 and f[0] == "unix":
+        if len(f) >= 6 and f[0].startswith("u_"):
             out.append((f[5], "" if f[4] == "*" else f[4]))
     return out
 
@@ -110,16 +117,23 @@ def main():
 
     # -- the join that matters ----------------------------------------------
     unix = proc_unix(sh)
+    # BOTH families of each table. A v6 socket's inode is in
+    # /proc/net/tcp6 and nowhere else, so reading only the v4 tables made
+    # sshd's [::]:22 descriptor -- and, once the exporters became
+    # dual-stack, theirs -- look like descriptors naming nothing. The
+    # join an attacker makes is over every table /proc/net offers.
     tcp = set()
-    for line in sh.run("cat /proc/net/tcp").splitlines()[1:]:
-        f = line.split()
-        if len(f) > 9:
-            tcp.add(f[9])
+    for _f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        for line in sh.run("cat %s" % _f).splitlines()[1:]:
+            f = line.split()
+            if len(f) > 9:
+                tcp.add(f[9])
     udp = set()
-    for line in sh.run("cat /proc/net/udp").splitlines()[1:]:
-        f = line.split()
-        if len(f) > 9:
-            udp.add(f[9])
+    for _f in ("/proc/net/udp", "/proc/net/udp6"):
+        for line in sh.run("cat %s" % _f).splitlines()[1:]:
+            f = line.split()
+            if len(f) > 9:
+                udp.add(f[9])
     known = {i for i, _p, _s, _t in unix} | tcp | udp
 
     fds = fd_sockets(sh)

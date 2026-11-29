@@ -96,29 +96,33 @@ def eq(name, got, want):
     check(name, got == want, "want %r got %r" % (want, got))
 
 
-def body(out, marker):
+def body(out, marker=None):
+    """The entry lines, with last's footer dropped.
+
+    The footer used to be matched literally ("wtmp begins"). wtmpdb names
+    itself rather than the file -- `last` signs off "wtmpdb begins", and
+    only `last -f PATH` echoes the path -- so a literal marker stopped
+    matching and every caller started counting the footer as an entry.
+    Matched on its shape instead, which is what it actually is.
+    """
     return [l for l in out.splitlines()
-            if l.strip() and not l.startswith(marker)]
+            if l.strip() and not re.match(r"^\S+ begins \w", l)]
 
 
 # --- the failures this caller made -----------------------------------------
 
-def t_lastb_shows_this_callers_own_attempts():
+def t_lastb_does_not_exist_on_trixie():
+    """trixie ships no lastb -- not in wtmpdb, not in util-linux-extra.
+
+    Until 2026-11-19 this box had one, reading a btmp this session filled
+    in. Measured in a trixie container: no lastb anywhere, and sshd leaving
+    btmp at 0 bytes after six rejected logins; pve-ultra, a real Debian 13
+    host, has btmp and btmp.1 both empty. The failures are in auth.log and
+    the journal, which is where the tests below look for them.
+    """
     s = sh(fails=FAILS)
     o, rc = run(s, "lastb")
-    eq("lastb rc", rc, 0)
-    rows = body(o, "btmp begins")
-    eq("one line per rejected attempt", len(rows), len(FAILS))
-    check("newest first", rows[0].split()[0] == "ubuntu", rows[0])
-    check("the attempts name this caller's address",
-          all("203.0.113.43" in r for r in rows), rows[0])
-    check("and the pseudo-tty sshd uses for them",
-          all("ssh:notty" in r for r in rows), rows[0])
-    # util-linux prints a btmp record as a zero-length session, not as a
-    # phantom: measured with `lastb -f` on records from this packer.
-    check("each attempt is zero-length", rows[0].endswith("(00:00)"),
-          rows[0])
-
+    eq("lastb is not found", rc, 127)
 
 def t_auth_log_has_the_same_failures():
     s = sh(fails=FAILS)
@@ -133,34 +137,30 @@ def t_auth_log_has_the_same_failures():
     check("and gets its own Invalid user line", int(o2.strip()) >= 2, o2)
 
 
-def t_lastb_and_auth_log_count_the_same():
+def t_journal_and_auth_log_count_the_same():
     s = sh(fails=FAILS)
-    a, _ = run(s, "lastb | grep -c 203.0.113.43")
+    a, _ = run(s, "journalctl -u ssh | grep -c 'Failed password.*203.0.113.43'")
     b, _ = run(s, "grep -c 'Failed password for .*203.0.113.43' "
                   "/var/log/auth.log")
-    eq("lastb and auth.log agree on how many times this address failed",
+    eq("the journal and auth.log agree on how many times this address failed",
        a.strip(), b.strip())
 
-
-def t_btmp_size_matches_what_lastb_prints():
+def t_btmp_stays_empty():
     s = sh(fails=FAILS)
-    o, _ = run(s, "lastb")
-    rows = body(o, "btmp begins")
     size, _ = run(s, "wc -c < /var/log/btmp")
-    eq("btmp is 384 bytes per record", int(size.strip()), 384 * len(rows))
+    # sshd on trixie does not write btmp.
+    eq("btmp is empty however many times this caller failed",
+       size.strip(), "0")
 
-
-def t_utmpdump_reads_the_same_btmp():
+def t_btmp_stays_empty_and_there_is_no_utmpdump():
+    # trixie ships no utmpdump (refdiff batch 14: absent from both bin
+    # directories, and from util-linux-extra's file list), and btmp is the
+    # empty file it is there whatever failed.
     s = sh(fails=FAILS)
     o, rc = run(s, "utmpdump /var/log/btmp")
-    eq("utmpdump rc", rc, 0)
-    rows = [l for l in o.splitlines() if l.startswith("[")]
-    eq("utmpdump dumps every btmp record", len(rows), len(FAILS))
-    check("with the username in it", "[admin   ]" in o, o[:100])
-    check("and the address in the host column", "[203.0.113.43" in o, o[:100])
-    check("utmpdump announces the file it read",
-          "Utmp dump of /var/log/btmp" in o, o[:60])
-
+    eq("utmpdump is command not found", rc, 127)
+    o, _ = run(s, "wc -c < /var/log/btmp")
+    eq("btmp is empty", o.strip(), "0")
 
 def t_the_login_that_worked_is_in_auth_log_too():
     s = sh(fails=FAILS)
@@ -185,22 +185,20 @@ def t_the_journal_carries_the_failures():
 def t_no_other_actors_failures_leak():
     """Another address's attempts are not this address's business."""
     s = sh(peer="203.0.113.77", fails=[(NOW - 700, "oracle", True, 51002)])
-    o, _ = run(s, "lastb")
-    rows = body(o, "btmp begins")
-    eq("only the caller's own attempts are in btmp", len(rows), 1)
-    check("and they are the caller's", "203.0.113.77" in rows[0], rows[0])
+    o, _ = run(s, "grep 'Failed password' /var/log/auth.log")
+    rows = [l for l in o.splitlines() if "203.0.113.77" in l]
+    eq("only the caller's own attempts are recorded for it", len(rows), 1)
     check("no other address appears", "203.0.113.43" not in o, o[:120])
-
 
 def t_reconnecting_does_not_double_the_record():
     """The same source keeps its filesystem between visits."""
     v = fs.VFS()
     sh(fails=FAILS, vfs=v)
     s2 = sh(fails=FAILS, vfs=v)
-    o, _ = run(s2, "lastb")
+    o, _ = run(s2, "grep -c 'Failed password for .*203.0.113.43' "
+                   "/var/log/auth.log")
     eq("a second session does not re-record the same attempts",
-       len(body(o, "btmp begins")), len(FAILS))
-
+       o.strip(), str(len(FAILS)))
 
 def t_a_second_session_closes_the_first():
     v = fs.VFS()
@@ -251,29 +249,32 @@ def t_clearing_wtmp_clears_last():
     eq("last still exits 0 on an empty wtmp", rc, 0)
     eq("last prints nothing after the file is truncated",
        body(o, "wtmp begins"), [])
+    # wtmpdb names itself in the footer, not the file it read.
     check("and says the log begins now",
-          "wtmp begins" in o, o[:60])
+          "wtmpdb begins" in o, o[:60])
 
 
-def t_clearing_btmp_clears_lastb():
+def t_clearing_btmp_is_harmless():
     s = sh(fails=FAILS)
-    o, _ = run(s, "> /var/log/btmp; lastb")
-    eq("lastb prints nothing after the file is truncated",
-       body(o, "btmp begins"), [])
+    _o, rc = run(s, "> /var/log/btmp")
+    eq("truncating btmp succeeds", rc, 0)
     size, _ = run(s, "wc -c < /var/log/btmp")
     eq("and the file agrees", size.strip(), "0")
 
-
-def t_clearing_run_utmp_clears_all_four_readers():
+def t_clearing_run_utmp_hides_nobody_on_trixie():
+    """trixie has no /run/utmp; who, users, w and uptime ask logind. So the
+    log-wiper's `> /run/utmp` creates an empty file and all four still
+    name the login -- what the guest does, and what all four agree on."""
     s = sh()
     o, _ = run(s, "> /run/utmp; who; echo ---; users; echo ---; uptime")
     who, users, up = o.split("---")
-    eq("who reports nobody", who.strip(), "")
-    eq("users reports nobody", users.strip(), "")
-    check("uptime counts nobody", "0 user" in up, up.strip())
+    check("who still reports the login", who.strip().startswith("root "),
+          who.strip())
+    eq("users still reports it", users.strip(), "root")
+    check("uptime still counts it", "1 user" in up, up.strip())
     o2, _ = run(s, "w")
-    eq("w lists nobody",
-       [l for l in o2.splitlines() if l.startswith("root")], [])
+    eq("w still lists it",
+       len([l for l in o2.splitlines() if l.startswith("root")]), 1)
 
 
 def t_who_and_users_agree_before_anyone_touches_anything():
@@ -288,11 +289,15 @@ def t_who_and_users_agree_before_anyone_touches_anything():
 
 def t_the_live_session_is_in_the_file_not_asserted():
     s = sh(peer="203.0.113.77")
-    o, _ = run(s, "utmpdump /run/utmp")
-    check("the live session has a record in /run/utmp",
-          "203.0.113.77" in o, o[-90:])
-    o2, _ = run(s, "utmpdump /var/log/wtmp | tail -1")
+    o, _ = run(s, "grep -l REMOTE_HOST=203.0.113.77 /run/systemd/sessions/*")
+    check("the live session has a record in logind's files",
+          o.strip().startswith("/run/systemd/sessions/"), o[-90:])
+    # Read back through `last` and the file itself: trixie has no utmpdump
+    # (refdiff batch 14: neither bin directory holds it).
+    o2, _ = run(s, "last -i | head -1")
     check("and wtmp got one too", "203.0.113.77" in o2, o2)
+    o3, _ = run(s, "grep -c 203.0.113.77 /var/log/wtmp")
+    check("...in the file, not only the answer", o3.strip(), "1")
 
 
 # --- last's own formatting, against the real tool ---------------------------
@@ -341,7 +346,8 @@ def t_runlevel_records_need_x():
     check("runlevel is hidden by default", "runlevel" not in plain,
           plain[:80])
     x, _ = run(s, "last -x")
-    check("-x shows it", "runlevel (to lvl 5)" in x, x[:200])
+    # wtmpdb, trixie's last, keeps no runlevel records at all.
+    check("-x does not invent one", "runlevel" not in x, x[:200])
     check("-x still shows the boot", "reboot   system boot" in x, x[:200])
 
 
@@ -357,25 +363,22 @@ def t_last_reads_the_file_it_is_given():
           "cannot open" in o2, o2[:80])
 
 
-def t_lastb_is_root_only():
+def t_btmp_is_root_only():
     s = sh(user="deploy", fails=FAILS)
-    o, rc = run(s, "lastb")
-    eq("lastb rc for a non-root user", rc, 1)
-    check("btmp is not readable", "Permission denied" in o, o[:80])
-
-
-# --- wc, which is how the sizes get checked --------------------------------
+    o, rc = run(s, "cat /var/log/btmp")
+    eq("btmp is not readable by deploy", rc, 1)
+    check("and says why", "Permission denied" in o, o[:80])
 
 def t_wc_counts_each_operand():
     s = sh()
-    o, rc = run(s, "wc -c /var/log/wtmp /run/utmp")
+    o, rc = run(s, "wc -c /var/log/wtmp /var/log/lastlog")
     eq("wc rc", rc, 0)
     lines = o.splitlines()
     eq("one line per file and a total", len(lines), 3)
     a, b = int(lines[0].split()[0]), int(lines[1].split()[0])
     check("the first line is the first file",
           lines[0].endswith("/var/log/wtmp"), lines[0])
-    check("the second is the second", lines[1].endswith("/run/utmp"),
+    check("the second is the second", lines[1].endswith("/var/log/lastlog"),
           lines[1])
     eq("and the total is their sum", int(lines[2].split()[0]), a + b)
     check("labelled total", lines[2].endswith("total"), lines[2])
@@ -383,9 +386,9 @@ def t_wc_counts_each_operand():
 
 def t_wc_agrees_with_itself_one_file_at_a_time():
     s = sh()
-    multi, _ = run(s, "wc -c /var/log/wtmp /run/utmp /etc/passwd")
+    multi, _ = run(s, "wc -c /var/log/wtmp /var/log/lastlog /etc/passwd")
     singles = [int(run(s, "wc -c < %s" % f)[0].strip())
-               for f in ("/var/log/wtmp", "/run/utmp", "/etc/passwd")]
+               for f in ("/var/log/wtmp", "/var/log/lastlog", "/etc/passwd")]
     got = [int(l.split()[0]) for l in multi.splitlines()[:3]]
     eq("counting three files at once matches counting them one by one",
        got, singles)

@@ -150,7 +150,8 @@ def t_lsns_and_the_links_are_the_same_source():
         ino = link.strip().split("[")[1].rstrip("]")
         check("lsns lists the %s namespace pid 1 is in" % t,
               (ino, t) in listed, sorted(listed)[:3])
-    o2, _ = run(s, "ps -eo pid --no-headers | wc -l")
+    # Less the counting pipeline itself, which ps lists as a real box does.
+    o2, _ = run(s, "ps -eo pid=,comm= | grep -vcE ' (ps|grep)$'")
     nprocs = [r[2] for r in rows if r[1] == "uts"]
     eq("and counts every process in it", nprocs, [o2.strip()])
 

@@ -77,7 +77,9 @@ def t_the_fstab_uuid_chain_resolves():
     """The contradiction this sweep started from."""
     s = sh()
     fstab, _ = run(s, "cat /etc/fstab")
-    m = re.search(r"UUID=(\S+)\s+(\S+)", fstab)
+    # The cloud image mounts / and the ESP by PARTUUID; the data disk the
+    # admin added is the line by filesystem UUID.
+    m = re.search(r"(?m)^UUID=(\S+)\s+(\S+)", fstab)
     check("fstab mounts something by UUID", m, fstab[:80])
     if not m:
         return
@@ -234,11 +236,12 @@ def t_disk_symlink_farm_is_populated():
     for d in ("by-uuid", "by-partuuid", "by-label", "by-id", "by-path",
               "by-diskseq"):
         check("/dev/disk/%s exists" % d, d in subs, str(sorted(subs)))
-    # by-label must name the ESP that blkid labels UEFI.
-    o, rc = run(s, "readlink -f /dev/disk/by-label/UEFI")
-    eq("by-label/UEFI resolves", rc, 0)
+    # by-label must name the filesystem blkid labels: the data disk's
+    # "shards" (the image's ESP is unlabelled, VM 940 batch 53).
+    o, rc = run(s, "readlink -f /dev/disk/by-label/shards")
+    eq("by-label/shards resolves", rc, 0)
     o2, _ = run(s, "blkid %s" % o.strip())
-    check("to the device blkid labels UEFI", 'LABEL="UEFI"' in o2,
+    check("to the device blkid labels shards", 'LABEL="shards"' in o2,
           o2.strip()[:70])
 
 

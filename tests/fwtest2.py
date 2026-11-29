@@ -178,9 +178,12 @@ def main():
     for tool in ("iptables", "ip6tables", "iptables-save"):
         check("%s is on PATH" % tool,
               s3.run("command -v %s" % tool).strip(), "/usr/sbin/" + tool)
-        check("...and dpkg owns it",
-              s3.run("dpkg -S /usr/sbin/%s" % tool).strip().split(":")[0],
-              "iptables")
+        # ...and dpkg owns none of them: they are update-alternatives' links,
+        # in no package's list (trixie, VM 940 batch 14); the files they
+        # reach are iptables'.
+        check("...and dpkg owns what it reaches",
+              s3.run("dpkg -S $(readlink -f /usr/sbin/%s)" % tool).strip()
+              .split(":")[0], "iptables")
 
     for label, got, want in FAILS:
         print("FAIL %s\n  got  %r\n  want %r" % (label, got, want))

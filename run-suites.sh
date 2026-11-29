@@ -1,19 +1,17 @@
 #!/bin/bash
 # Run every suite. Exit non-zero if any UNEXPECTED one fails.
 #
-# One suite is expected to fail on Debian 13, and says so out loud rather
-# than being skipped: scripttest.py, where 3 of its 423 cases differ from
-# Python 3.13.5 in how an uncaught exception's traceback is formatted under
-# `python3 -c`. See "Known failures" in docs/testing.md. Listing it here
-# keeps CI green without hiding it; any other failure still turns the build
-# red, and skipping the suite instead would hide the 420 cases that pass.
+# No suite is expected to fail on Debian 13. A suite listed in
+# KNOWN_FAILURES is tolerated by name and reported as KNOWN rather than
+# skipped (see "Known failures" in docs/testing.md); any other failure turns
+# the build red.
 #
-# awktest.py used to be the listed one. It is fixed -- 97/97 against the
-# reference awk, 47/47 against mawk 1.3.4 -- and is no longer tolerated.
+# awktest.py and then scripttest.py were the listed ones. Both are fixed --
+# awk 97/97 against the reference, scripttest 423/423 against Python 3.13.5.
 #
 # KNOWN_FAILURES can be overridden to run with nothing tolerated:
 #   KNOWN_FAILURES= ./run-suites.sh
-: "${KNOWN_FAILURES=scripttest.py}"
+: "${KNOWN_FAILURES=}"
 
 if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--list" ]; }; then
   echo "usage: $0 [--list]" >&2
@@ -74,8 +72,16 @@ trap 'rm -rf "$WORK"' EXIT
 export WORK
 # Straight to a file, never through $(...): some suites print NUL bytes, and
 # bash drops those from a command substitution with a warning per suite.
+# Most suites finish in seconds; a few replay whole sessions or build dozens
+# of boxes (probesuite took ~800 s on a fast machine) and get an hour, so a
+# slower CI runner does not turn their time into a failure.
+: "${SUITE_TIMEOUT:=900}" "${SLOW_TIMEOUT:=3600}"
+SLOW=" probesuite.py lateraltest.py detect.py hostassumetest.py stresstest.py "
+export SUITE_TIMEOUT SLOW_TIMEOUT SLOW
 run_one() {
-  timeout 900 python3 -W ignore "tests/$1" > "$WORK/$1.out" 2>&1
+  local t=$SUITE_TIMEOUT
+  case "$SLOW" in *" $1 "*) t=$SLOW_TIMEOUT ;; esac
+  timeout "$t" python3 -W ignore "tests/$1" > "$WORK/$1.out" 2>&1
   echo $? > "$WORK/$1.rc"
 }
 export -f run_one

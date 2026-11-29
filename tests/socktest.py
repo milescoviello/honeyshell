@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Sockets: four tables, four answers.
 
 Fifty-second coherence sweep. Two actors ran `ifconfig` this week, so the
@@ -54,11 +59,6 @@ disk.
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import re
@@ -185,7 +185,13 @@ def t_unix_sockets_agree_across_views():
     npaths = sorted(re.findall(r"(/\S+)$", "\n".join(lines("netstat -xl")),
                                re.M))
     eq("ss -xl vs /proc/net/unix", sspaths, ppaths)
-    eq("netstat -xl vs /proc/net/unix", npaths, ppaths)
+    # net-tools' -l is only what has SO_ACCEPTCON -- Flags 00010000 in
+    # /proc/net/unix -- so journald's unconnected datagram sockets, which
+    # ss -xl lists as UNCONN, are not in netstat -xl.
+    lproc, _ = run("awk 'NR>1 && NF>7 && $4==\"00010000\" {print $NF}' "
+                   "/proc/net/unix")
+    lpaths = sorted(p for p in lproc.split() if p.startswith("/"))
+    eq("netstat -xl vs /proc/net/unix's listeners", npaths, lpaths)
 
 
 def t_netstat_x_is_not_tcp():
@@ -240,7 +246,11 @@ def t_ls_stat_file_and_find_agree():
 
 
 def t_find_type_s_matches_the_listing():
-    found = sorted(l for l in lines("find /run -type s") if l.startswith("/"))
+    # inaccessible/sock is systemd's mknod'd socket inode for
+    # InaccessiblePaths=, bound by nothing: find sees it, /proc/net/unix
+    # does not, on any systemd box.
+    found = sorted(l for l in lines("find /run -type s") if l.startswith("/")
+                   and l != "/run/systemd/inaccessible/sock")
     out, _ = run("awk 'NR>1 && NF>7 {print $NF}' /proc/net/unix")
     listed = sorted(p for p in out.split() if p.startswith("/"))
     eq("find -type s vs /proc/net/unix", found, listed)

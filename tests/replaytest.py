@@ -26,7 +26,7 @@ _suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 import subprocess
 import sys
 
-sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
 import fakeshell as fs
 
 IMAGE = "debian:trixie-slim"

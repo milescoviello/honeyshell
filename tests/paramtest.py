@@ -150,7 +150,9 @@ def t_colon_question_aborts_only_its_own_script():
     s = sh()
     out, rc = run(s, 'echo ${missing:?boom}')
     check("it reports the message", "boom" in out, out)
-    eq("and exits 1", rc, 1)
+    # Measured on trixie: `bash -c 'echo ${missing:?boom}'` exits 127 (a
+    # script file and an interactive line give 1) -- see paramoptest.py.
+    eq("and exits 127", rc, 127)
     for probe, want in (("echo alive", "alive"), ("id -u", "0"),
                         ("uname -s", "Linux")):
         got, grc = run(s, probe)
@@ -165,7 +167,7 @@ def t_colon_question_still_stops_the_current_script():
     check("the line before it ran", out.startswith("one"), out)
     check("the message appeared", "boom" in out, out)
     check("the line after it did not run", "two" not in out, out)
-    eq("rc is 1", rc, 1)
+    eq("rc is 127 (bash -c, measured)", rc, 127)
 
 
 def t_exit_does_not_silence_the_session_either():

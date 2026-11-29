@@ -341,8 +341,8 @@ def t_logger_writes_the_line_it_claims_to():
     # The timestamp has to look like the lines already in the file.
     o, _ = run(s, "tail -2 /var/log/syslog")
     for line in o.splitlines():
-        check("syslog line shape", re.match(r"^[A-Z][a-z]{2} [ 0-9]\d "
-                                            r"\d\d:\d\d:\d\d \S+ ", line),
+        # rsyslog on trixie: RFC 3339 with microseconds and an offset.
+        check("syslog line shape", re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}[+-]\d\d:\d\d \S+ ", line),
               repr(line[:50]))
 
 

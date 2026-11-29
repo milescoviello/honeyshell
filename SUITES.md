@@ -9,66 +9,104 @@ Run one:  `python3 -W ignore tests/<suite>.py`
 All suite files are in `tests/`; names below are relative to that directory.
 Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 
+- `adminlivetest.py` -- An admin logged in right now, and the files the box's setup made.
+- `adminlogtest.py` -- The admins' sessions: one schedule, and every record of them agreeing.
 - `agetest.py` -- Password aging: when does this account expire, and can it be changed?
+- `aliastest.py` -- Aliases that were not aliases.
+- `altlinktest.py` -- Seven paths update-alternatives claimed, that were plain files.
 - `alttest.py` -- Does the box agree with itself about what `editor` actually runs?
 - `aptconftest.py` -- apt hook persistence: the directory it goes in, and the command that shows it.
+- `aptlogtest.py` -- A box configured to patch itself, with no record of ever patching itself.
+- `aptmarktest.py` -- The auto/manual mark that nothing could change.
 - `apttest.py` -- If the box can reach the archive, what happens when you install?
 - `archtest.py` -- Does the box agree with itself about what is inside an archive?
 - `archtest2.py` -- tar: does unpacking put the files where the script expects them?
-- `arithtest.py` -- Arithmetic, expr, and the escaped asterisk between them.
+- `arithbasetest.py` -- Invalid integer constants are errors, as in bash.
+- `arithtest.py` -- (no docstring)
+- `arraytest.py` -- Indexed arrays are sparse and negative subscripts behave like bash's.
 - `attrtest.py` -- Do ext2 file attributes actually do anything, or only print?
 - `authtest.py` -- What does the box know about how the attacker got in?
+- `awkbudgettest.py` -- awk cannot pin the honeypot with a huge program or an endless loop.
 - `awktest.py` -- Diff our awk against the real one, on the box that has the real one.
-- `bgtest.py` -- One launch, one process.
+- `bashparamtest.py` -- Braced parameters, associative arrays and comments, as bash reads them.
+- `bashrealismtest.py` -- Arithmetic and brace expansion give real bash's bytes, errors and status.
+- `bgtest.py` -- (no docstring)
 - `bigfiletest.py` -- The same bytes, every way of moving them: do the answers agree?
 - `bindirtest.py` -- Which directory is this binary in, and does everything agree?
+- `binfilltest.py` -- /usr/bin and /usr/sbin as trixie fills them, and what that brought in.
 - `bintest.py` -- What does this box actually have installed, and what can it do with it?
 - `blockqueuetest.py` -- /sys/block/*/queue, and the five lsblk columns that read it.
 - `boottest.py` -- Does the box agree with itself about how it booted?
+- `boottstest.py` -- A box that forgot when it booted, and said nothing.
 - `builtintest.py` -- If `type` calls it a builtin, does it run?
 - `bytesviewtest.py` -- Do the tools that show invisible bytes agree there are any?
 - `bytetest.py` -- Does the box tell the same story about the same bytes?
 - `captest.py` -- The privilege-escalation recon surface, and whether it agrees with itself.
 - `captureownertest.py` -- A file belongs to whoever created it, whatever path created it.
+- `casewordtest.py` -- A reserved word that needed a space on both sides of it.
 - `cgrouptest.py` -- cgroup v2: the tree, and the numbers systemd quotes from it.
 - `chmodtest.py` -- Does chmod read its own mode argument the way chmod does?
+- `ckpttest.py` -- The /data checkpoints: torch.save's zip, served as ranges, never built.
 - `clocksettest.py` -- Setting the clock has to move the clock, and only the clock.
-- `colortest.py` -- grep's colour, and the terminal signal that decides it.
+- `closuretest.py` -- Every package an installed package depends on is installed.
+- `cloudpkgtest.py` -- The cloud image's own packages, installed and answering as on trixie.
+- `colortest.py` -- (no docstring)
+- `commentcontinuationtest.py` -- A backslash at the end of a comment joined the next line into it.
 - `concurtest.py` -- Several channels on one connection, all touching one filesystem.
 - `corescattertest.py` -- Sixty-four cores, or four numbers in a trenchcoat?
+- `coreutils2test.py` -- coreutils, sed, awk and find answer like trixie's.
 - `cpuloadtest.py` -- A process that uses CPU has to use it everywhere.
 - `cputest.py` -- Does the box describe a CPU that /sys actually contains?
 - `cronerrtest.py` -- When crontab refuses a file, does it refuse it the way cron does?
 - `cronranstest.py` -- A cron job the attacker installed has to appear in cron's own log.
+- `cronruntest.py` -- Installed cron jobs run when they come due, as cron would run them.
+- `cronspooltest.py` -- `crontab -l` and the spool file said the same thing. They should not.
+- `crontabedittest.py` -- crontab -e runs an editor on a copy of the crontab, as Debian's cron does.
 - `crontamptest.py` -- A wipe, a gutting and an install all logged as cron_install.
-- `crontest.py` -- crontab: one crontab for everyone, and no validation at all.
+- `crontest.py` -- (no docstring)
 - `crossreadtest.py` -- Eight axes that already agree, pinned so they cannot quietly stop.
 - `ctlverbtest.py` -- The systemd ctl trio, and which query verbs each one actually takes.
 - `cuhelptest.py` -- `--help` on this box, for the 96 coreutils programs that have one.
 - `curlargtest.py` -- Which argument is the URL? `-Lko .16 URL` fetched the filename.
+- `curlmethodtest.py` -- (no docstring)
+- `curlprogresstest.py` -- (no docstring)
+- `curltracetest.py` -- (no docstring)
+- `datasettest.py` -- The dataset files had no bytes, and the box had no zstd to read them.
 - `datavoltest.py` -- What is this box's storage, and does every command give one answer?
+- `deeppathtest.py` -- Deep paths: PATH_MAX is enforced, and no tree can blow the stack.
 - `detect.py` -- Try to prove this box is fake, the way an attacker who just landed would.
+- `devicetest.py` -- Devices and dd behave as on trixie: /dev/full, /dev/std*, /dev/tty, dd.
 - `devmodeltest.py` -- The device model: which devices exist, and does every view agree?
 - `devtest.py` -- Does the disk story hold together from /etc/fstab down to /dev?
+- `dfoperandtest.py` -- (no docstring)
+- `dfrendertest.py` -- (no docstring)
 - `difftest.py` -- Differential test: our fake shell vs real bash.
 - `difftest2.py` -- Round 2: wider corpus, still machine-independent constructs only.
 - `difftest3.py` -- Round 3: harder constructs + idioms lifted from real bot payloads.
 - `difftest4.py` -- Differential test for the Debian userland added on top of the core shell.
 - `dirlocktest.py` -- An immutable directory freezes its entries, not its files' contents.
+- `dirstamptest.py` -- A directory's timestamps move when its entries change.
 - `disktest.py` -- How big is this disk, and how much of it is gone?
-- `dispatchtest.py` -- How a loader picks its payload: case dispatch and =~ tests.
-- `dltest.py` -- The file the attacker downloaded, and the file we archived.
-- `dnstest.py` -- Resolving a name: a crash, and three views that never agreed.
+- `disktooltest.py` -- Disk tools, the package archive and shell job lists, as VM 940 has them.
+- `dispatchtest.py` -- (no docstring)
+- `dltest.py` -- (no docstring)
+- `dnstest.py` -- (no docstring)
+- `dpkgdbtest.py` -- dpkg's database, the boot chain and the boot journal, as VM 940 has them.
 - `dpkginfotest.py` -- `dpkg -L` and the file it is supposed to be reading.
+- `dqexpandtest.py` -- A double-quoted string keeps its backslashes and quotes after an expansion.
+- `dualstacktest.py` -- A Go daemon's listening socket is one socket, and it is in the v6 table.
 - `dupetest.py` -- No definition may silently shadow another.
-- `echotest.py` -- `curl ipinfo.io/org` answered with an ELF binary.
+- `echotest.py` -- (no docstring)
 - `elfdesctest.py` -- `file` described the filename, not the file.
+- `elfsizetest.py` -- A size nobody measured, on a file anyone can stat.
 - `enospctest.py` -- Can this disk run out of space?
 - `environtest.py` -- What does this box say about the processes running on it?
-- `envtest.py` -- The environment, from four directions.
+- `envtest.py` -- (no docstring)
 - `errtest.py` -- set -e, set -u, pipefail and trap -- does the shell stop when told to?
 - `etcbackuptest.py` -- Files the box's own configuration says exist.
-- `exectest.py` -- How execution fails, and what the box says about it.
+- `etcextratest.py` -- /etc beyond the package lists, and masked units, as VM 940 has them.
+- `exectest.py` -- (no docstring)
+- `executiltest.py` -- whereis, logname and nsenter answer as trixie's util-linux and coreutils do.
 - `exittest.py` -- Does `exit` end the shell from inside a loop, a branch, a case, a function?
 - `failtest.py` -- The wording and exit status of every way a command can fail.
 - `fdtest.py` -- What files does this process have open, and does /proc agree?
@@ -76,16 +114,21 @@ Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 - `filetest.py` -- Diff the file, archive and encoding commands against real bash, deeply.
 - `fmtest.py` -- findmnt's columns, against the other commands that know the same facts.
 - `followtest.py` -- Does `-f` actually follow?
-- `fwtest.py` -- The firewall accepted every change and kept none of them.
+- `forktest.py` -- Subshells and pipeline stages fork, and loops are not cut at 2000.
+- `fwtest.py` -- (no docstring)
 - `fwtest2.py` -- The firewall table, and the three commands that read it.
 - `globtest.py` -- Does pathname expansion match the real shell's?
-- `greptest.py` -- grep kept only the last -e.
-- `hardlinktest.py` -- Hard links: the two ways of asking, and only one answered.
+- `grepflagtest.py` -- A flag grep does not know, accepted in silence.
+- `greptest.py` -- (no docstring)
+- `grepwalktest.py` -- grep -r / -R: what it reads, what it skips, and what it costs.
+- `gzheadertest.py` -- gzip and tar -z write the header GNU gzip writes, byte for byte.
+- `hardlinktest.py` -- (no docstring)
 - `helpdbtest.py` -- `--help` outside coreutils -- the interpreters and the downloaders.
-- `heredoctest.py` -- Here-documents: quoted ones were real, and real ones lost their block.
+- `heredoctest.py` -- (no docstring)
 - `holdtest.py` -- Holding a package is persistence. Do the two commands that show it agree?
 - `hostassumetest.py` -- Do the differential suites know a host difference from an emulator bug?
 - `hugetest.py` -- Hugepages: one number, five places that report it.
+- `humansizetest.py` -- (no docstring)
 - `hwprofiletest.py` -- How much hardware is this, and do the answers agree?
 - `hwtest.py` -- What hardware does this box say it has?
 - `idtest.py` -- Does the box agree about who you are, who owns what, and what you may do?
@@ -93,25 +136,32 @@ Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 - `ifacetest.py` -- The interface: can an address, a link state or an MTU be changed?
 - `immutabletest.py` -- chattr said the file was locked -- did every writer believe it?
 - `inodetest.py` -- How many names does this file have, and what inode is behind them?
+- `iprouteverstest.py` -- (no docstring)
+- `ipstattest.py` -- (no docstring)
 - `iptest.py` -- iproute2's filters and output modes.
 - `isdirtest.py` -- A redirect at a directory is EISDIR, and the directory survives it.
+- `jobclocktest.py` -- (no docstring)
 - `jobspectest.py` -- Naming a background job: do %+, %-, %N and %prefix all resolve?
 - `jobtest.py` -- Does the shell know about the jobs it just started?
+- `journaldfoottest.py` -- journald looks like it runs: its sockets, their owners, and journal files file(1) knows.
+- `journalmatchtest.py` -- journalctl's matches, merges and informational flags give their own answers.
 - `journalsplittest.py` -- journald and rsyslog are two stores, not one.
 - `journalstoretest.py` -- The journal says how much disk it uses. The disk has to agree.
+- `journalwindowtest.py` -- journalctl --since and --until select the window they name.
 - `jrnltest.py` -- journalctl's output modes and filters, against the journal underneath.
 - `kernelfieldstest.py` -- Does /proc report the numbers a kernel would, in the shape a kernel uses?
-- `killtest.py` -- Killing one process is not stopping the service.
+- `killtest.py` -- (no docstring)
 - `kmsgtest.py` -- Three commands read the kernel's messages. Do they agree?
 - `latencytest.py` -- How long does this box take to answer? A stopwatch is a fingerprint too.
 - `lateraltest.py` -- Where did they try to go next?
 - `launchfdtest.py` -- Where a launched process thinks it is, and what it is writing to.
 - `launchtest.py` -- What a process the attacker just started looks like to every reader.
 - `libtest.py` -- Shared libraries: what links against what, and who agrees.
-- `limittest.py` -- ulimit said yes and changed nothing.
+- `limittest.py` -- (no docstring)
 - `limtest.py` -- Do the four things that report resource limits report the same limits?
 - `lineedittest.py` -- Every keystroke, the way a real ssh session answers it.
 - `linktest.py` -- Do the commands that follow a symlink agree about where it goes?
+- `listenbacklogtest.py` -- (no docstring)
 - `livevaluestest.py` -- What on this box moves, and do the things that move stay consistent?
 - `loadertest.py` -- What a downloaded installer script actually meets on the way to running.
 - `localetest.py` -- Does the box agree with itself about what locale it is running in?
@@ -120,62 +170,101 @@ Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 - `loctest.py` -- What encoding is this box in, and which files say so?
 - `logtest.py` -- Do the log surfaces agree with each other and with the rest of the box?
 - `lsargtest.py` -- ls with more than one operand -- order, grouping, and shared columns.
+- `lsblkunitstest.py` -- Does lsblk round like util-linux, or like df?
 - `maptest.py` -- A process's address space: six readers, and how big is it really?
 - `mctest.py` -- What `mc` says on a box with no terminal.
-- `memtest.py` -- Four memory sources, four answers.
+- `md5sumstest.py` -- dpkg verified packages against a file it did not have.
+- `memtest.py` -- (no docstring)
+- `metadatatest.py` -- (no docstring)
+- `mkfstest.py` -- mke2fs and its names, against e2fsprogs 1.47.2 on trixie.
+- `mkswapreporttest.py` -- (no docstring)
+- `mlenvtest.py` -- The ML box's Python side holds together: torch, pip and the training repo.
 - `modetest.py` -- Do the commands that create files agree about what mode to give them?
 - `modtest.py` -- Do the views of "which kernel modules are loaded" agree with each other?
+- `mountedgetest.py` -- Where one filesystem ends and the next begins, in four readers.
 - `mounttest.py` -- Does the box agree with itself about what is mounted?
+- `mysqlsqltest.py` -- The mysql client runs real SQL, fails the way MariaDB 11.8 fails, and validates names.
 - `namedpathstest.py` -- Does every path this box names actually exist?
+- `nameitest.py` -- namei types every component and follows the box's own symlinks.
 - `neightest.py` -- The neighbour table: four readers, two ways to change it.
+- `netcountertest.py` -- netstat -s, nstat and /proc/net/snmp count the traffic the interfaces carried.
+- `netstatafamtest.py` -- (no docstring)
+- `netstatifacetest.py` -- (no docstring)
+- `netstattabletest.py` -- (no docstring)
 - `nettest.py` -- Does the box agree about where it is and what it is running?
-- `nettest2.py` -- /dev/tcp: the reverse shell, and what the box says about it.
-- `nicetest.py` -- Process priority: set it and nothing moved.
+- `nettest2.py` -- (no docstring)
+- `nicetest.py` -- (no docstring)
 - `nohuptest.py` -- nohup only takes over a stream that is a terminal.
 - `nottytest.py` -- What changes when there is no terminal to write to.
 - `nsstest.py` -- The name-service databases, and the three things that read them.
 - `nstattest.py` -- How much traffic has this box seen, and who is counting?
 - `nstest.py` -- Am I really root, and am I really on the metal?
+- `nvsmiflagtest.py` -- The nvidia-smi flags a miner actually types.
+- `optparsetest.py` -- numfmt and basename parse their options as GNU getopt does.
 - `opttest.py` -- Does any command still mistake an option's value for its operand?
-- `ordertest.py` -- Redirections apply left to right, and the order changes the answer.
-- `owntest.py` -- Does every binary on this box belong to a package?
+- `ordertest.py` -- (no docstring)
+- `outboundsshtest.py` -- ssh, scp and sftp to a host that never answers fail the way OpenSSH 10 does.
+- `owntest.py` -- (no docstring)
 - `pamtest.py` -- Does the box agree with itself that it authenticates anybody?
+- `paramoptest.py` -- ${X:?} / ${X?} abort with bash's status, and the default/alternate
 - `paramtest.py` -- Parameter expansion, and what happens when one of them fails.
 - `partuuidtest.py` -- The disk's identity, and the commands that report it.
+- `pastetest.py` -- Pasted text is refused whole: bash's parser, not command-not-found.
 - `pathtest.py` -- Do the commands that resolve paths agree with each other?
 - `payloadexectest.py` -- A dropped binary is its bytes, not its filename.
 - `pciidstest.py` -- Where do the PCI names come from, and do the three lspci forms differ?
+- `perltest.py` -- perl -e runs the one-liners people type, and fails the way perl fails.
 - `persiststatetest.py` -- What an attacker changes has to survive a restart, or none of it should.
+- `personatest.py` -- The live box answered to an identity anyone could read on GitHub.
+- `pidfiletest.py` -- The running daemons' pid files are in /run and name the pids ps shows.
+- `pingtest.py` -- ping answers from the box's own addresses, and takes the time it takes.
 - `pipestatustest.py` -- $? and ${PIPESTATUS[@]} answer the same question, and must agree.
+- `pkgaccounttest.py` -- The package accounts are trixie's, as the guest has them.
+- `pkgconftest.py` -- Packaged unit files are the packages' own, and dpkg owns every one of them.
 - `pkgdbtest.py` -- What is installed here, and does the database agree with the tools?
 - `pkgtest.py` -- Does dpkg agree with the filesystem about what it installed?
 - `pkgverifytest.py` -- The package database and the filesystem: does anything reconcile them?
 - `prefixenvtest.py` -- VAR=value cmd -- what the command is actually given, and where its errors go.
 - `preloadtest.py` -- What the dynamic loader says before a command runs.
+- `printfqtest.py` -- printf quoting and cycling, here-strings and runaway recursion, as bash.
 - `probesuite.py` -- Honeypot-detection probe suite.
 - `procpstest.py` -- What procps ships, and what its tools say when asked for help.
+- `procreadertest.py` -- /proc/self is the process reading it, and ls /proc counts itself as ps does.
 - `procresynctest.py` -- Republishing /proc after a process starts, and what it must not cost.
 - `procselftest.py` -- What a launched process inherits, and whether the shell survives it.
 - `procstarttest.py` -- When did this process start, and do all the readers agree?
-- `procsubtest.py` -- Process substitution, and the loop that could not see it.
+- `procsubtest.py` -- (no docstring)
 - `procsurfacetest.py` -- What /proc/<pid> shows, and whether it agrees with ps.
 - `proctest.py` -- Does the box agree with itself about what is running?
 - `profiledtest.py` -- What runs at login, and the variable it tests.
 - `ps2test.py` -- When the shell must answer with `> ` instead of running the line.
+- `psabsorbtest.py` -- A column's width is where the NEXT one starts, not a promise about this one.
 - `psbsdtest.py` -- ps has two personalities, and this box had implemented one of them.
 - `pscolumntest.py` -- What ps prints at the top of a column, and where it draws the tree.
+- `pslisttest.py` -- ps against a real trixie session, measured on the guest and pve-ultra.
+- `psmemfieldstest.py` -- Four memory columns, and what ps does with a number that does not fit.
 - `psmisctest.py` -- Does every binary the box says it has actually run?
 - `pstreetest.py` -- Does the box draw the same process tree twice?
+- `pswidthtest.py` -- (no docstring)
+- `pyedgetest.py` -- python3's open() refuses bad arguments and f-strings honour !r, !s and !a.
+- `pymoduletest.py` -- The version flag that was never addressed to us.
+- `pysim2test.py` -- python3 -c behaves like python 3.13: exceptions, exit status, the language.
+- `pysim3test.py` -- python3's os, subprocess and stdlib modules answer like python 3.13 does.
+- `pysimescapetest.py` -- pysim's one rule holds: attacker python never reaches the real interpreter.
 - `quotectxtest.py` -- Does an operator inside quotes stay inside quotes?
-- `quotetest.py` -- Filenames that need quoting, and the contexts that render them.
+- `quotetest.py` -- (no docstring)
+- `randomarttest.py` -- ssh-keygen draws OpenSSH's randomart for the fingerprint it prints.
 - `rclocaltest.py` -- /etc/rc.local: the oldest persistence route, and the unit behind it.
 - `rctest.py` -- Do commands *fail* the same way the real ones do?
+- `readlinekeystest.py` -- Tab completes, Ctrl-R searches history and Ctrl-D deletes, as readline does.
 - `readmetest.py` -- The README's examples said things the code does not print.
-- `readtest.py` -- Reading a list, and what a loop exits with.
+- `readtest.py` -- (no docstring)
 - `reconntest.py` -- Does the box tell the same story when the attacker comes back?
 - `rectest.py` -- Which commands actually walk the tree?
 - `redirfdtest.py` -- Which file descriptor is that, and does the whole parser agree?
 - `redirtest.py` -- Where does the output go?
+- `redostest.py` -- An attacker's regex cannot freeze the honeypot.
+- `refdifftest.py` -- What a real trixie answered, held against the emulator.
 - `replacedbintest.py` -- A binary the attacker replaced has to be the binary that runs.
 - `replaytest.py` -- Replay the fingerprinting probes attackers actually sent, against real Debian.
 - `restest.py` -- Does the box agree about how much of everything it has?
@@ -185,23 +274,32 @@ Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 - `rotwindowtest.py` -- When did the logs rotate, and does everything that records it agree?
 - `routetest.py` -- The routing table: four readers, two writers, and nothing stuck.
 - `runningtest.py` -- Does the box remember what it is running?
+- `runpartstest.py` -- run-parts runs, lists and reports as debianutils 5.23.2 does on trixie.
 - `runtest.py` -- systemd-run and the sysv helpers -- scheduling that leaves a trace.
 - `schedtest.py` -- What priority is this process, and does changing it change anything?
+- `schedtooltest.py` -- ionice, renice and chrt fail where util-linux fails and keep what they set.
+- `scriptbudgettest.py` -- An uploaded script cannot pin the honeypot.
+- `scriptkindtest.py` -- The third kind of file, which this box did not have.
 - `scripttest.py` -- From a written file to a running process: chmod, the shebang, and source.
 - `sessiontest.py` -- Does the box agree with itself about who is logged in, and when?
-- `shadowtest.py` -- The hash in /etc/shadow and the password that opens the account.
+- `shadowtest.py` -- (no docstring)
+- `shbuiltintest.py` -- Shell builtins and plumbing as trixie's bash 5.2 and dash answer them.
+- `shell2test.py` -- Builtins and parse errors that answered differently from bash. Found by the
 - `shelltest.py` -- Diff the shell language itself against real bash.
-- `shoptest.py` -- bash -s: the flag that read as a filename.
+- `shoptest.py` -- (no docstring)
 - `signaltest.py` -- Do the two ways to kill a process agree that it died?
 - `sizetest.py` -- How big is this file, and what did it cost the disk?
 - `skeltest.py` -- What does this box give a new account, and does it match the ones on it?
-- `socktest.py` -- Sockets: four tables, four answers.
+- `socktest.py` -- (no docstring)
 - `solinktest.py` -- The library directory, and who owns the files in it.
-- `splittest.py` -- Word splitting: "$@" versus $@ versus "$*", and whether IFS matters.
+- `sparsecopytest.py` -- A copy keeps the logical size of a sparse file.
+- `splittest.py` -- (no docstring)
 - `sqlttytest.py` -- mysql's output format depends on the terminal, and `select 1` has to work.
+- `ssfiltertest.py` -- ss filters: what iproute2 accepts, what it refuses, and what it selects.
 - `sshdconftest.py` -- `sshd -T` against the config file, and against the handshake it describes.
 - `sshidtest.py` -- What does the box say about its own SSH identity, and about keys?
 - `ssltest.py` -- Does the box agree with itself about hashing, encoding and its CA store?
+- `sstabletest.py` -- (no docstring)
 - `sstest.py` -- ss's extended columns and filters, against the socket underneath.
 - `stamptest.py` -- File timestamps -- four clocks, not one.
 - `startuptest.py` -- Shell startup files -- /etc/profile, profile.d, ~/.profile, ~/.bashrc.
@@ -210,39 +308,48 @@ Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 - `sudoenvtest.py` -- /etc/sudoers says env_reset. Did sudo ever read its own file?
 - `sudopwtest.py` -- sudo said a password was required, and then took any password at all.
 - `sudotest.py` -- What does sudo tell someone probing what they can do?
-- `swaptest.py` -- The disk and the swap: two commands describing another machine.
+- `suenvtest.py` -- su hands the target the environment util-linux su builds, and root's .bashrc is Debian's.
+- `swaptest.py` -- (no docstring)
 - `syntaxtest.py` -- A malformed line ran its good half; bash runs none of it.
 - `syscpushapetest.py` -- Is /sys/devices/system/cpu the shape a real machine's is?
 - `sysctlbreadthtest.py` -- How much of /proc/sys is here, and does one knob answer to one value?
 - `sysctltest.py` -- Does sysctl agree with /proc/sys?
+- `sysfsextratest.py` -- sysfs has the trees every Linux box has: /sys/dev, /sys/power, a full /sys/kernel.
 - `syslogtest.py` -- A message goes where the box's own rsyslog config says it goes.
 - `systemdtest.py` -- Does systemd agree with itself about what starts at boot?
 - `tampertest.py` -- Can an attacker actually replace the system binaries, and do we parse
+- `tarflagtest.py` -- Five of tar's flags were parsed and then ignored.
 - `termtest.py` -- Does the box agree with itself about how big the terminal is?
 - `texttest.py` -- Diff the text-processing tools against real bash, deeply.
 - `threadidtest.py` -- Which threads does this box have, and do its readers name the same ones?
 - `threadtest.py` -- A process cannot use more CPU than its threads allow.
 - `timelinetest.py` -- The box's own history: does it hold still, and does it hold together?
-- `timertest.py` -- Units that are not services.
+- `timertest.py` -- (no docstring)
 - `timetest.py` -- Does every clock on the box agree, and does nothing move that shouldn't?
+- `tmrcoltest.py` -- (no docstring)
 - `tmrtest.py` -- What is scheduled on this box, when did it last run, and who agrees?
 - `toolvertest.py` -- What every installable tool says when asked its version.
 - `traptest.py` -- Who cleans up, and when? The trap table and the moments it fires.
+- `triagetest.py` -- file, ldd and timed reads: the commands that triage a dropped payload.
 - `tztest.py` -- What time is it here, where does the box think it is, and who says so?
 - `udevtest.py` -- udev: the rules directory, and the command you run after writing one.
 - `unitfilestest.py` -- `systemctl list-unit-files NAME` -- the check made right after installing one.
+- `unitinstalltest.py` -- systemd will not guess a target, and this box guessed one.
 - `unitnowtest.py` -- Installing persistence as a systemd unit: does the box agree with itself?
 - `unittest2.py` -- If you write a unit file, does the box agree the unit exists?
 - `unitverbtest.py` -- What systemctl says when an attacker installs, enables and masks units.
 - `unixsocktest.py` -- One unix socket table, read four ways.
 - `updalttest.py` -- Which program is this name, and does everything that names it agree?
-- `usertest.py` -- The user databases disagreed once anything changed.
+- `usertest.py` -- (no docstring)
 - `userunittest.py` -- `systemctl --user` read the system search path and denied what it found.
 - `usrmergetest.py` -- dpkg does not follow the merged-/usr symlinks, and that is the answer.
+- `uupkgtest.py` -- The box patched itself with a package it said was not installed.
 - `vartest.py` -- What kind of variable is this, and who agrees?
 - `verbannertest.py` -- What a tool says its version is, against what dpkg says it is.
 - `vertest.py` -- When the box is asked its own version numbers, do the answers agree?
 - `virttest.py` -- Am I in a VM? The readers a loader consults before it deploys.
+- `wflagstest.py` -- (no docstring)
 - `wheretest.py` -- Where is this program? Do the five ways of asking agree?
 - `wholefiletest.py` -- Does the box's copy of a file match the box it copies?
 - `wtmpdbtest.py` -- dpkg said wtmpdb was installed; the command it is named for was absent.
+- `zgreptest.py` -- zgrep could only read files that were already compressed.

@@ -160,7 +160,9 @@ def t_execstart_points_at_a_real_binary():
     s = sh()
     o, _ = run(s, "ls %s" % LIB)
     for unit in [n for n in o.split() if n.endswith(".service")]:
-        body, _ = run(s, "grep ExecStart %s/%s" % (LIB, unit))
+        # systemd ignores comment lines; mariadb.service carries a
+        # commented-out `# ExecStartPre=/usr/bin/mariadb-install-db`.
+        body, _ = run(s, "grep '^[^#;]*ExecStart' %s/%s" % (LIB, unit))
         cond, _ = run(s, "grep ConditionFileIsExecutable %s/%s" % (LIB, unit))
         guarded = set()
         for line in cond.splitlines():
@@ -173,6 +175,10 @@ def t_execstart_points_at_a_real_binary():
             if not exe.startswith("/") or "%" in exe:
                 continue
             if exe in guarded:
+                continue
+            # systemd ships quotaon's units; quotaon is the quota package's,
+            # not installed -- on VM 940 too (refdiff batch 36).
+            if exe == "/usr/sbin/quotaon":
                 continue
             o2, rc = run(s, "test -e %s && echo ok" % exe)
             eq("%s ExecStart %s exists" % (unit, exe), (o2.strip(), rc),
@@ -187,9 +193,12 @@ def t_template_instances_resolve():
                     "getty@tty1.service && echo ok")
     eq("and has its symlink", (o2.strip(), rc), ("ok", 0))
     # agetty is in ps on tty1, which is what that unit runs.
-    o3, _ = run(s, "ps -eo args --no-headers")
+    # From ps's TTY column: trixie's getty@.service runs agetty with "-"
+    # for the terminal, so the name is no longer in its argv.
+    o3, _ = run(s, "ps -eo tty=,comm= --no-headers")
     check("agetty is running on tty1",
-          "agetty" in o3 and "tty1" in o3, "not running")
+          any(l.split() == ["tty1", "agetty"] for l in o3.splitlines()),
+          "not running")
 
 
 def t_unknown_unit_is_not_found():

@@ -150,15 +150,20 @@ for key in ("DEVNAME=/dev/sda", "MAJOR=8", "MINOR=0", "SUBSYSTEM=block",
 check("the major:minor agrees with /sys",
       "MAJOR=%s" % r("cat /sys/block/sda/dev").split(":")[0] in info, True)
 
+# T: is the devtype -- "disk" for a CD-ROM too; ID_CDROM and ID_TYPE say
+# what it is (an IDE CD on VM 940, batch 51).
 check("a CD-ROM is described as one",
-      ("T: rom" in r("udevadm info -q all -n /dev/sr0")
-       and "ID_TYPE=cd" in r("udevadm info -q all -n /dev/sr0")), True)
+      all(x in r("udevadm info -q all -n /dev/sr0")
+          for x in ("T: disk", "E: ID_TYPE=cd", "E: ID_CDROM=1",
+                    "E: ID_BUS=ata")), True)
 check("-q property gives bare KEY=VALUE lines",
       line0(r("udevadm info -q property -n /dev/sda")),
       "DEVPATH=/devices/"
       + r("readlink /sys/block/sda").split("devices/", 1)[-1])
 check("-q name gives the name", r("udevadm info -q name -n /dev/sda"), "sda")
 
+# Each partition, as the public tree pinned it (2026-11-03): its own type,
+# number, identity and links, and the filesystem on it.
 for name in ("sda1", "sda14", "sda15", "nvme0n1p1"):
     info = r("udevadm info -q property -n /dev/" + name)
     props = {line.partition("=")[0]: line.partition("=")[2]
@@ -166,23 +171,29 @@ for name in ("sda1", "sda14", "sda15", "nvme0n1p1"):
     dev = r("cat /sys/class/block/%s/dev" % name).split(":")
     check(name + " type", props.get("DEVTYPE"), "partition")
     check(name + " name", props.get("DEVNAME"), "/dev/" + name)
-    check(name + " major:minor", (props.get("MAJOR"), props.get("MINOR")), tuple(dev))
+    check(name + " major:minor", (props.get("MAJOR"), props.get("MINOR")),
+          tuple(dev))
     check(name + " path", props.get("DEVPATH"),
-          r("readlink /sys/class/block/" + name).replace("../../devices/", "/devices/", 1))
-    check(name + " partition UUID", props.get("ID_PART_ENTRY_UUID"), fakeshell.partuuid_of(name))
+          r("readlink /sys/class/block/" + name).replace(
+              "../../devices/", "/devices/", 1))
+    check(name + " partition UUID", props.get("ID_PART_ENTRY_UUID"),
+          fakeshell.partuuid_of(name))
     disk = fakeshell.PART_DISK[name]
     check(name + " partition number", props.get("ID_PART_ENTRY_NUMBER"),
           name[len(disk):].lstrip("p"))
     check(name + " all query type", "T: partition" in
           r("udevadm info -q all -n /dev/" + name), True)
-    check(name + " name query", r("udevadm info -q name -n /dev/" + name), name)
+    check(name + " name query", r("udevadm info -q name -n /dev/" + name),
+          name)
     uuid, fstype, _, _, _ = fakeshell.device_info("/dev/" + name)
     check(name + " filesystem UUID", props.get("ID_FS_UUID", ""), uuid)
     check(name + " filesystem type", props.get("ID_FS_TYPE", ""), fstype)
     check(name + " partuuid link", "/dev/disk/by-partuuid/" +
-          fakeshell.partuuid_of(name) in props.get("DEVLINKS", "").split(), True)
+          fakeshell.partuuid_of(name) in props.get("DEVLINKS", "").split(),
+          True)
     for link in props.get("DEVLINKS", "").split():
-        check(name + " link " + link, sh.fs.exists(link), True)
+        check(name + " link " + link,
+              r("test -e %s && echo y" % link), "y")
 
 check("an unknown device is refused",
       r("udevadm info -q all -n /dev/nope 2>&1"),

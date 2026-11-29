@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""One launch, one process.
 
 Sixty-second coherence sweep. The previous sweep found cmd_ping calling
@@ -36,11 +41,6 @@ accurate argv for ps -- a binary's argv has no shell redirections in it
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import re
@@ -145,7 +145,9 @@ def t_dollar_bang_is_the_process():
     bang = out(s, "echo $!")
     check("$! is a pid", bang.isdigit(), bang)
     eq("and it is the one in ps",
-       out(s, "ps -e -o pid=,args= | grep '\\./m' | awk '{print $1}'"), bang)
+       # [.] so the grep, which ps now lists as a real box does, does not
+       # match its own argv.
+       out(s, "ps -e -o pid=,args= | grep '[.]/m' | awk '{print $1}'"), bang)
     eq("and /proc has it", out(s, "test -d /proc/%s && echo y" % bang), "y")
 
 

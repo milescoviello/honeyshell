@@ -112,7 +112,11 @@ def t_openssl_is_one_build():
     check("sshd -V agrees with ssh -V", openssl_from(e) == ref,
           "%s != %s" % (openssl_from(e), ref))
 
+    # nginx names the libssl it was built against and then the one it
+    # runs on (VM 940, batch 75: built with 3.5.7, running with 3.5.9);
+    # the running one is the box's.
     _o, e, _r = R("nginx -V")
+    e = e.split("running with ", 1)[-1]
     check("nginx -V agrees", openssl_from(e) == ref,
           "%s != %s" % (openssl_from(e), ref))
 

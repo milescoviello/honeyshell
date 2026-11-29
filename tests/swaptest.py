@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""The disk and the swap: two commands describing another machine.
 
 Sixty-fifth coherence sweep. Miners add swap when the box is short of
@@ -43,11 +48,6 @@ BLOB_READ_CAP on read.
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import re
@@ -287,7 +287,15 @@ def t_mkswap_reports_what_it_made():
     out(s, "rm -f /tmp/sw; fallocate -l 64M /tmp/sw")
     o = out(s, "mkswap /tmp/sw")
     check("version line", "Setting up swapspace version 1" in o, o)
-    check("size", "64M" in o, o)
+    # The whole line, not "64M in o". This said "64M" -- util-linux's
+    # 1-letter suffix, which mkswap does not use -- and the byte count
+    # was never checked at all, so it could and did print the file size
+    # where the real one prints the usable area: 64 MiB of file is
+    # 16,384 pages, one comes off for the header, and 16,383 * 4096 is
+    # 67,104,768. Measured against util-linux 2.41-5, this box's own
+    # version, and identical under 2.41.5.
+    check("size, in util-linux's 3-letter form and the usable bytes",
+          "size = 64 MiB (67104768 bytes)" in o, o)
     check("uuid", "UUID=" in o, o)
 
 

@@ -248,10 +248,18 @@ def t_ps_selects_by_bare_pid():
 
 def t_ps_and_proc_agree_on_the_process_list():
     s = sh()
-    o, _ = run(s, "ps -eo pid --no-headers")
-    ps_pids = sorted(int(x) for x in o.split())
+    # ps lists itself, as a real one does, and is gone by the time /proc
+    # is read; set that one row aside.
+    me, _ = run(s, "echo $$")
+    o, _ = run(s, "ps -eo pid=,ppid=,comm=")
+    ps_pids = sorted(int(l.split()[0]) for l in o.splitlines()
+                     if l.split() and not (l.split()[1] == me.strip()
+                                           and l.split()[2] == "ps"))
     o2, _ = run(s, "ls /proc | grep -E '^[0-9]+$'")
-    proc_pids = sorted(int(x) for x in o2.split())
+    # ...and so does `ls /proc`, with the grep beside it (F92); those are
+    # gone again by now, like ps's own row.
+    proc_pids = sorted(int(x) for x in o2.split()
+                       if s.fs.exists("/proc/%s" % x))
     eq("every pid in ps has a /proc entry and vice versa",
        ps_pids, proc_pids)
 

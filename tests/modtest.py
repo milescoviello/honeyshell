@@ -111,6 +111,9 @@ def t_three_views_name_the_same_modules():
     namespaces = set(n for n, _params in fs.PARAM_NAMESPACES)
     eq("the three kinds do not overlap",
        sorted((builtin & namespaces) | (set(pm) & namespaces)), [])
+    # ...and the cloud kernel's other parameter groups, as VM 940 lists
+    # them (batch 91).
+    namespaces |= set(fs.kmoddata.ENTRIES)
     orphan = sorted(sysnames - set(pm) - builtin - namespaces)
     eq("no /sys/module entry is unaccounted for", orphan, [])
 
@@ -233,9 +236,11 @@ def t_modinfo_agrees_with_proc_and_disk():
         o2, rc2 = run(s, "test -f %s && echo yes" % f)
         eq("the .ko modinfo names exists on disk (%s)" % name,
            (o2.strip(), rc2), ("yes", 0))
-        sv, _ = run(s, "cat /sys/module/%s/srcversion" % name)
-        eq("srcversion matches sysfs for %s" % name, sv.strip(),
-           d.get("srcversion"))
+        # srcversion lives in both or neither: the cloud kernel's own
+        # modules carry none (VM 940), the NVIDIA driver's do.
+        sv, src = run(s, "cat /sys/module/%s/srcversion" % name)
+        eq("srcversion matches sysfs for %s" % name,
+           sv.strip() if src == 0 else None, d.get("srcversion"))
         deps = [x for x in (d.get("depends") or "").split(",") if x]
         for dep in deps:
             check("dependency %s of %s is loaded" % (dep, name), dep in pm,
@@ -249,13 +254,19 @@ def t_modules_dep_covers_every_loaded_module():
     listed = set()
     for line in dep.splitlines():
         lhs = line.split(":")[0]
-        listed.add(lhs.rsplit("/", 1)[-1].split(".")[0])
+        # A module's file can be named with dashes (aesni-intel.ko.xz,
+        # nvidia-uvm.ko); kmod reads both as the module's underscore name.
+        listed.add(lhs.rsplit("/", 1)[-1].split(".")[0].replace("-", "_"))
     eq("modules.dep lists every loaded module",
        sorted(set(pm) - listed), [])
     order, _ = run(s, "cat /lib/modules/$(uname -r)/modules.order")
-    eq("modules.order lists every loaded module",
-       sorted(set(pm) - set(l.rsplit("/", 1)[-1].split(".")[0]
-                            for l in order.split())), [])
+    # The build's list: every in-tree module, by file name. The NVIDIA
+    # installer's three are out of tree and depmod does not add them.
+    inorder = {l.rsplit("/", 1)[-1].split(".")[0].replace("-", "_")
+               for l in order.splitlines()}
+    eq("modules.order lists every loaded in-tree module",
+       sorted(m for m in set(pm) - inorder if not m.startswith("nvidia")),
+       [])
 
 
 def t_modinfo_errors():
@@ -267,11 +278,13 @@ def t_modinfo_errors():
     eq("unknown module rc", rc, 1)
     check("unknown module message",
           "ERROR: Module definitelynotamodule not found." in o, o[:90])
-    o, rc = run(s, "modinfo -n ext4")
+    # ext4 is built into the cloud kernel (CONFIG_EXT4_FS=y, VM 940); vfat
+    # is the loaded module the ESP needs.
+    o, rc = run(s, "modinfo -n vfat")
     eq("modinfo -n prints one line", len(o.strip().splitlines()), 1)
-    check("modinfo -n prints the filename", o.strip().endswith("ext4.ko.xz"),
+    check("modinfo -n prints the filename", o.strip().endswith("vfat.ko.xz"),
           o[:90])
-    o, rc = run(s, "modinfo -F srcversion ext4")
+    o, rc = run(s, "modinfo -F srcversion nvidia")
     check("modinfo -F prints a bare value", re.fullmatch(r"[0-9A-F]{32}\n", o),
           repr(o))
     o, rc = run(s, "modinfo --version")
@@ -309,22 +322,25 @@ def t_rmmod_and_modprobe_change_every_view_together():
     o, rc = run(s, "rmmod notloaded")
     eq("unloaded module rc", rc, 1)
     check("unloaded module message", "is not currently loaded" in o, o[:90])
-    o, rc = run(s, "rmmod ext4")
+    # On this kernel's table (VM 940's): evdev is held by two input
+    # devices, fat by vfat, and button idle.
+    o, rc = run(s, "rmmod evdev")
     eq("in-use module rc", rc, 1)
     check("in-use module message", "is in use" in o, o[:90])
-    o, rc = run(s, "rmmod jbd2")
-    check("a module with a named holder says who", "in use by: ext4" in o,
+    o, rc = run(s, "rmmod fat")
+    check("a module with a named holder says who", "in use by: vfat" in o,
           o[:90])
-    # evdev has refcnt 0 and no holders, so it can actually go.
-    o, rc = run(s, "rmmod evdev")
+    # button has refcnt 0 and no holders, so it can actually go.
+    o, rc = run(s, "rmmod button")
     eq("removing an idle module succeeds", rc, 0)
-    for probe, want in (("grep -c '^evdev ' /proc/modules", "0"),
-                        ("lsmod | grep -c '^evdev '", "0"),
-                        ("ls -d /sys/module/evdev 2>/dev/null | wc -l", "0")):
+    for probe, want in (("grep -c '^button ' /proc/modules", "0"),
+                        ("lsmod | grep -c '^button '", "0"),
+                        ("ls -d /sys/module/button 2>/dev/null | wc -l",
+                         "0")):
         o, _ = run(s, probe)
         eq("after rmmod: %s" % probe, o.strip(), want)
     d, _ = run(s, "dmesg | tail -1")
-    check("rmmod left a dmesg line", "evdev" in d, d[:80])
+    check("rmmod left a dmesg line", "button" in d, d[:80])
     o, rc = run(s, "modprobe evdev")
     eq("modprobe brings it back", rc, 0)
     for probe, want in (("grep -c '^evdev ' /proc/modules", "1"),
@@ -427,8 +443,12 @@ def t_mounted_filesystems_have_their_modules():
             check("iocharset=ascii implies nls_ascii", "nls_ascii" in pm,
                   sorted(pm))
     if re.search(r"^\S+ / ext4 ", mnt, re.M):
+        # ...and the cloud kernel builds ext4 in (CONFIG_EXT4_FS=y, VM
+        # 940), so it is never in lsmod but always in modules.builtin.
+        bi, _ = run(s, "cat /lib/modules/$(uname -r)/modules.builtin")
         for need in ("ext4", "jbd2", "mbcache"):
-            check("ext4 root so %s is loaded" % need, need in pm, sorted(pm))
+            check("ext4 root so %s is built in" % need,
+                  need not in pm and ("/%s.ko\n" % need) in bi, sorted(pm))
     fsl, _ = run(s, "cat /proc/filesystems")
     for name in ("ext4", "vfat"):
         check("/proc/filesystems registers %s" % name, name in fsl, fsl[:80])
@@ -443,7 +463,7 @@ def t_module_files_are_readable_and_typed():
         o, rc = run(s, "stat -c '%F %s' " + f)
         check("%s .ko is a regular file with a size" % name,
               o.startswith("regular file") and int(o.split()[-1]) > 0, o[:60])
-    o, rc = run(s, "ls -d /lib/modules/$(uname -r)/kernel/fs/ext4")
+    o, rc = run(s, "ls -d /lib/modules/$(uname -r)/kernel/fs/fat")
     eq("the kernel/ tree has real subdirectories", rc, 0)
 
 
@@ -494,8 +514,9 @@ def t_parameter_namespaces_are_not_modules():
     check("...and usbcore is indeed absent", "usbcore" not in sysmod, "")
     # A built-in driver is the other shape: in modules.builtin and
     # /sys/module, absent from lsmod.
-    check("scsi_mod is in modules.builtin", "/scsi_mod.ko" in builtin_list, "")
-    check("...and in /sys/module", "scsi_mod" in sysmod, "")
+    # (nvme on this kernel: CONFIG_BLK_DEV_NVME=y; scsi_mod is a module.)
+    check("nvme is in modules.builtin", "/nvme.ko" in builtin_list, "")
+    check("...and in /sys/module", "nvme" in sysmod, "")
 
 
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("t_")]

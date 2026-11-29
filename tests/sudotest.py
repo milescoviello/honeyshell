@@ -85,8 +85,12 @@ def t_version_is_sudos_own_output():
         check("%s: names the policy plugin" % user,
               any(l.startswith("Sudoers policy plugin version")
                   for l in lines), out[:60])
+        # Measured on trixie 2026-11-23: the grammar line, then (for
+        # root) the defaults dump, then the I/O and audit plugin lines.
         check("%s: and the grammar version" % user,
-              lines[-1] == "Sudoers file grammar version 50", lines[-1])
+              "Sudoers file grammar version 50" in lines, lines[-1])
+        check("%s: and ends with the audit plugin" % user,
+              lines[-1] == "Sudoers audit plugin version 1.9.16p2", lines[-1])
         check("%s: no shell error" % user, "command not found" not in out,
               out[:60])
     # The version agrees with what dpkg says is installed.
@@ -178,8 +182,9 @@ def t_the_privilege_decisions_are_unchanged():
     """These were already right and are the point of the command."""
     out, rc = run(sh("www-data"), "sudo id")
     eq("www-data refused", rc, 1)
+    # Asked for the password first (trixie, measured 2026-11-23).
     check("with Debian's wording",
-          "www-data is not in the sudoers file." in out, out[:70])
+          "a password is required" in out, out[:70])
     d = sh("deploy")
     auth(d)
     out, rc = run(d, "sudo id")
@@ -190,7 +195,7 @@ def t_the_privilege_decisions_are_unchanged():
     out, rc = run(sh("www-data"), "sudo -l")
     eq("www-data -l rc", rc, 1)
     check("www-data -l refused",
-          "may not run sudo" in out, out[:70])
+          "a password is required" in out, out[:70])
 
 
 def t_the_live_actors_own_line():

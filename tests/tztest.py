@@ -122,7 +122,7 @@ def t_the_package_and_the_files_agree():
     check("dpkg says tzdata is installed", bool(row), "not installed")
     if row:
         check("with the guest's version", row[0].split()[2]
-              == "2026b-0+deb13u1", row[0].split()[2])
+              == "2026f-0+deb13u1", row[0].split()[2])
         check("and a real description",
               "time zone" in " ".join(row[0].split()[4:]),
               " ".join(row[0].split()[4:])[:50])

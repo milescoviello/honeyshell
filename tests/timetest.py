@@ -203,10 +203,11 @@ def main():
 
     # ---- a log's mtime is when its last line was written
     for log, pat, fmt in (
-            ("/var/log/syslog", r"^([A-Z][a-z]{2} +\d+ \d\d:\d\d:\d\d)",
-             "%b %d %H:%M:%S"),
-            ("/var/log/auth.log", r"^([A-Z][a-z]{2} +\d+ \d\d:\d\d:\d\d)",
-             "%b %d %H:%M:%S"),
+            # rsyslog's RFC 3339 stamp; the offset is +00:00 on this box.
+            ("/var/log/syslog", r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)",
+             "%Y-%m-%dT%H:%M:%S"),
+            ("/var/log/auth.log", r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)",
+             "%Y-%m-%dT%H:%M:%S"),
             ("/var/log/nginx/access.log",
              r"\[(\d\d/[A-Z][a-z]{2}/\d{4}:\d\d:\d\d:\d\d) ", "%d/%b/%Y:%H:%M:%S"),
             ("/var/log/dpkg.log", r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)",
@@ -260,18 +261,25 @@ def main():
 
     # ---- nanoseconds
     zero = 0
-    for p in ("/etc/passwd", "/etc/hosts", "/bin/bash", "/var/log/syslog",
-              "/etc/crontab", "/root/.bash_history"):
+    for p in ("/etc/passwd", "/etc/hosts", "/var/log/auth.log",
+              "/var/log/syslog", "/etc/crontab", "/root/.bash_history"):
         if run(s, "stat -c %%y %s" % p).split(".")[1].startswith("000000000"):
             zero += 1
-    check("seeded files have real sub-second mtimes", zero == 0,
+    check("files written on the box have real sub-second mtimes", zero == 0,
           "%d of 6 are exactly .000000000" % zero)
+    # ...while a packaged one carries its .deb's whole-second mtime: VM
+    # 940's /usr/bin/ls is 2025-06-04 15:14:05.000000000 (refdiff 13).
+    _ns = run(s, "stat -c %y /bin/bash").split(".")[1][:9]
+    check("a packaged binary has dpkg's whole-second mtime",
+          _ns == "000000000", _ns)
 
     # ---- ls's six-month rule, against the epoch stat reports
     for p in ("/bin/bash", "/etc/passwd", "/var/log/syslog"):
         cols = run(s, "ls -l %s" % p).split()
         shown = parse_ls_time(cols[5], cols[6], cols[7])
-        check("ls and stat agree on %s" % p, abs(shown - mtime(p)) < 90,
+        # past six months ls prints the year: only the date can agree
+        slack = 90 if ":" in cols[7] else 86400
+        check("ls and stat agree on %s" % p, abs(shown - mtime(p)) < slack,
               "ls %s %s %s vs %s" % (cols[5], cols[6], cols[7],
                                      time.strftime("%b %e %H:%M",
                                                    time.localtime(mtime(p)))))

@@ -72,9 +72,14 @@ def main():
     s = sh()
 
     # -f bounds the backlog to ten lines, like the real one.
+    # ...or all of them, where the unit has fewer: with no capture store
+    # behind it, ssh.service's journal is only the box's own few lines.
     for cmd in ("journalctl -f", "journalctl -u ssh -f",
                 "journalctl --follow", "journalctl -f -u cron"):
-        check("%s is ten lines" % cmd, len(lines(out(s.run(cmd)))), 10)
+        avail = len(lines(out(s.run(cmd.replace(" -f", "").replace(
+            " --follow", "") + " --no-pager"))))
+        check("%s is ten lines" % cmd, len(lines(out(s.run(cmd)))),
+              min(10, avail))
 
     # ...and an explicit -n still wins over the implied ten.
     check("-f -n 3 honours -n", len(lines(out(s.run("journalctl -f -n 3")))), 3)

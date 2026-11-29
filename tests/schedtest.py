@@ -188,8 +188,11 @@ def t_ionice_remembers():
           R("ionice -p 1", s)[0].strip() == "none: prio 0",
           R("ionice -p 1", s)[0].strip())
     out, err, rc = R("ionice -c9 -p %d" % pid, s)
+    # util-linux 2.41 (hp-test) warns "unknown prio class 9" and still
+    # calls ioprio_set, which the kernel refuses.
     check("an unknown class is refused", rc == 1
-          and "unknown scheduling class" in err, err[:50])
+          and "unknown prio class 9" in err
+          and "ioprio_set failed" in err, err[:80])
 
 
 # ---------------------------------------------------------------------------

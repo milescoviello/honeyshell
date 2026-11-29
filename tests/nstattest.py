@@ -103,9 +103,12 @@ def procdev(iface):
 
 def iplink(iface, extra=False):
     out = R("ip -s %slink show %s" % ("-s " if extra else "", iface))[0]
-    m = re.search(r"RX: bytes.*\n\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)"
-                  r"\s+(\d+)", out)
-    t = re.search(r"TX: bytes.*\n\s*(\d+)\s+(\d+)", out)
+    # `RX:  bytes` -- two spaces, because the header's columns are right
+    # aligned like the row under them. Matched loosely so this parser is
+    # not the thing that breaks the next time the grid is measured.
+    m = re.search(r"RX:\s+bytes.*\n\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)"
+                  r"\s+(\d+)\s+(\d+)", out)
+    t = re.search(r"TX:\s+bytes.*\n\s*(\d+)\s+(\d+)", out)
     if not m or not t:
         return {}
     return {"rx_bytes": int(m.group(1)), "rx_packets": int(m.group(2)),
@@ -287,12 +290,15 @@ def t_double_s_adds_the_error_breakdown():
             val = [m.end() for m in re.finditer(r"\S+", lines[i + 1])]
             check("%s columns line up" % l.strip()[:10],
                   hdr[2:] == val, "%s vs %s" % (hdr[2:], val))
-    # The headers are the guest's, word for word.
-    check("the RX error header is the guest's",
-          "    RX errors:   length    crc   frame    fifo overrun" in two,
+    # The headers word for word. These were one space wide of the real
+    # ones until sweep 322 -- they said "the guest's" and had never been
+    # compared with one. They are now the 6.14.0-2, 6.15.0-1 and
+    # 6.16.0-1 binaries', which all three print identically.
+    check("the RX error header is iproute2's",
+          "    RX errors:  length    crc   frame    fifo overrun" in two,
           [l for l in lines if "RX errors" in l][:1])
-    check("the TX error header is the guest's",
-          "    TX errors:  aborted   fifo  window heartbt transns" in two,
+    check("the TX error header is iproute2's",
+          "    TX errors: aborted   fifo  window heartbt transns" in two,
           [l for l in lines if "TX errors" in l][:1])
     # ...and the numbers in it are the sysfs ones.
     y = R("cat /sys/class/net/eth0/statistics/rx_crc_errors")[0].strip()

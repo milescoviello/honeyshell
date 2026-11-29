@@ -430,10 +430,11 @@ def t_gpu_count_agrees_between_lspci_and_nvidia_smi():
     n_smi = len([l for l in smi.splitlines() if l.startswith("GPU ")])
     check("lspci and nvidia-smi count the same cards", n_lspci == n_smi,
           "lspci=%d nvidia-smi=%d" % (n_lspci, n_smi))
-    drm = [d for d in R("ls /sys/class/drm")[0].split()
-           if re.match(r"^card\d+$", d)]
-    check("every nvidia card has a drm node", len(drm) >= n_smi,
-          "drm cards=%d nvidia=%d" % (len(drm), n_smi))
+    # ...and every card has its /dev/nvidiaN; there are no DRM nodes on
+    # a kernel without DRM (VM 940, batch 93).
+    nodes = [d for d in R("ls /dev")[0].split() if re.match(r"^nvidia\d+$", d)]
+    check("every nvidia card has its /dev/nvidiaN", len(nodes) >= n_smi,
+          "nodes=%d nvidia=%d" % (len(nodes), n_smi))
 
 
 # ------------------------------------------------------------ terminfo

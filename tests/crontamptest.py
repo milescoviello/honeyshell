@@ -178,13 +178,16 @@ def t_logrotate_is_absent_because_the_guest_has_none():
     rc_out = s.run("ls /etc/cron.daily/logrotate")
     err = "".join(s._err)
     del s._err[:]
-    check("no /etc/cron.daily/logrotate",
-          "No such file" in err or "cannot access" in err,
+    # logrotate 3.22.0 ships it in its own file list, and VM 940 -- real
+    # trixie with logrotate installed -- has it beside the timer (refdiff
+    # batches 26/27); the script exits at once under systemd.
+    check("/etc/cron.daily/logrotate is there, as logrotate ships it",
+          rc_out.strip() == "/etc/cron.daily/logrotate" and not err,
           "%r / %r" % (rc_out[:40], err[:60]))
     listing = sorted(s.run("ls /etc/cron.daily").split())
     del s._err[:]
-    eq("cron.daily holds exactly the guest's three",
-       listing, ["apt-compat", "dpkg", "man-db"])
+    eq("cron.daily holds exactly trixie's four",
+       listing, ["apt-compat", "dpkg", "logrotate", "man-db"])
 
 
 def t_a_stub_would_have_made_the_strip_a_noop():

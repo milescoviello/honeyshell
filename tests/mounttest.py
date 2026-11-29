@@ -172,9 +172,11 @@ def t_mountinfo_parents_are_real_mounts():
         parent, target = int(f[1]), f[4]
         if parent == 1:
             continue
+        # ...or on top of one at the same place (binfmt_misc over its
+        # autofs trigger, refdiff 66)
         check("%s is mounted under %s" % (target, ids.get(parent)),
-              ids.get(parent) and target.startswith(
-                  ids[parent].rstrip("/") + "/"),
+              ids.get(parent) and (target == ids[parent] or target.startswith(
+                  ids[parent].rstrip("/") + "/")),
               "%s parent %s" % (target, ids.get(parent)))
 
 
@@ -484,7 +486,9 @@ def t_the_setuid_set_matches_the_installed_packages():
     Both differences against the real guest turned out to be package-set
     differences rather than faults, and checking that is the point: our
     crontab is setgid because cron is installed here and absent there, and
-    we ship no polkit helper because policykit-1 is `un` in our own dpkg.
+    we shipped no polkit helper because polkit was not installed. It is
+    now (polkitd is the cloud image's, refdiff batch 35), and so is its
+    setuid helper, as on the guest.
     A setuid binary from a package the box does not admit to owning is a
     contradiction; so is a missing one from a package it does.
     """
@@ -501,12 +505,14 @@ def t_the_setuid_set_matches_the_installed_packages():
     check("cron is installed", installed[:1] == ["ii"], installed[:3])
     check("...so crontab is setgid", "/usr/bin/crontab" in sgid,
           sorted(sgid))
-    # polkit is not, so its helper must not be
-    check("policykit-1 is not installed",
-          run(s, "dpkg -l policykit-1 | tail -1")[0].split()[:1] == ["un"],
-          run(s, "dpkg -l policykit-1 | tail -1")[0][:40])
-    check("...so no polkit helper is setuid",
-          not [p for p in suid if "polkit" in p], sorted(suid))
+    # polkitd is installed, so its helper is setuid (trixie's polkitd
+    # ships it; policykit-1 is gone from trixie)
+    check("polkitd is installed",
+          run(s, "dpkg -l polkitd | tail -1")[0].split()[:1] == ["ii"],
+          run(s, "dpkg -l polkitd | tail -1")[0][:40])
+    eq("...so its helper is setuid",
+       [p for p in suid if "polkit" in p],
+       ["/usr/lib/polkit-1/polkit-agent-helper-1"])
 
 
 def t_mount_does_what_it_is_told():

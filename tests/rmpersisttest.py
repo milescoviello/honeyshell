@@ -21,6 +21,14 @@ what "deleted" means:
   * `rm -rf /bin` removed the symlink and left every /bin/<name> key in the
     node table, so /bin was gone and `ls -l /bin/ls` still answered.
 
+  * `rm -f /bin/bash` and `rm -f /bin/sh` came back on the next login.
+    The journal replays onto a bare baseline, where /bin/bash and
+    /usr/bin/bash are still two nodes (one only after the first Shell
+    binds them), so replaying the removal of one left the other. And
+    until a Shell had run, `rm -rf /usr/bin` left /bin/bash in the tree --
+    which is when sshd's login check looks, so root got back in after a
+    restart to a box with no shell (sftp2test has that half).
+
 The shape of all three is one question with two answers, and the second
 answer is the one the attacker gets on their next login -- the session where
 they check whether last session's work held.
@@ -84,6 +92,10 @@ PROBES = (
     ("usr/bin count", lambda fs, sh: len(sh.run("ls /usr/bin").split())),
     ("ls -l /bin/ps answers", lambda fs, sh: bool(sh.run("ls -l /bin/ps"))),
     ("command -v ps", lambda fs, sh: sh.run("command -v ps").strip()),
+    ("/bin/bash in tree", lambda fs, sh: fs.exists("/bin/bash")),
+    ("/usr/bin/bash in tree", lambda fs, sh: fs.exists("/usr/bin/bash")),
+    ("/bin/sh in tree", lambda fs, sh: fs.exists("/bin/sh")),
+    ("/usr/bin/sh in tree", lambda fs, sh: fs.exists("/usr/bin/sh")),
 )
 
 
@@ -153,6 +165,62 @@ def main():
           got["ps runs"], True)
     check("rm -rf /bin: ls -l /bin/ps says nothing",
           got["ls -l /bin/ps answers"], False)
+
+    # -- the login shell, by either name -----------------------------------
+    for spelling in ("/bin/bash", "/usr/bin/bash", "/bin/sh", "/usr/bin/sh"):
+        got = survives("rm -f %s" % spelling, ["rm -f %s" % spelling])
+        other = (spelling[4:] if spelling.startswith("/usr/")
+                 else "/usr" + spelling)
+        check("rm -f %s: gone" % spelling, got[spelling + " in tree"], False)
+        check("rm -f %s: %s with it" % (spelling, other),
+              got[other + " in tree"], False)
+
+    # Before anyone logs in again: the tree sshd's login check reads. No
+    # Shell has run on it, so nothing has bound the two names; the check
+    # seeds it the way the coming session would (Shell.seed_vfs).
+    for cmd, shell, gone in (
+            ("rm -rf /usr/bin", "/bin/bash",
+             ("/bin/bash", "/bin/sh", "/bin/ls", "/usr/bin/bash")),
+            ("rm -f /bin/bash", "/bin/bash", ("/bin/bash", "/usr/bin/bash")),
+            ("rm -f /bin/sh", "/bin/sh", ("/bin/sh", "/usr/bin/sh"))):
+        fs, _sh = session([cmd])
+        fresh = fakeshell.VFS()
+        fresh.load_journal(fs.dump_journal())
+        check("%s: restored, before a session, %s" % (cmd, gone),
+              [fresh.exists(p) for p in gone], [False] * len(gone))
+        fakeshell.Shell.seed_vfs(fresh)
+        check("%s: still gone once seeded" % cmd,
+              [fresh.exists(p) for p in gone], [False] * len(gone))
+        check("%s: and sshd's check finds no %s" % (cmd, shell),
+              fresh.login_shell_problem(shell), "does not exist")
+    fresh = fakeshell.VFS()
+    # coreutils' measured list is laid down with the VFS itself (closure
+    # seeding), so /bin/false is there before any seeder runs.
+    check("/bin/false comes with the VFS", fresh.exists("/bin/false"), True)
+    fakeshell.Shell.seed_vfs(fresh)
+    check("an untouched box, seeded without a Shell: bash is a shell",
+          fresh.login_shell_problem("/bin/bash"), None)
+    check("...and so is /bin/false", fresh.login_shell_problem("/bin/false"),
+          None)
+    fs, _sh = session(["rm -f /usr/bin/false"])
+    fresh = fakeshell.VFS()
+    fresh.load_journal(fs.dump_journal())
+    fakeshell.Shell.seed_vfs(fresh)
+    check("...unless it was deleted", fresh.login_shell_problem("/bin/false"),
+          "does not exist")
+    fs, _sh = session(["chmod 644 /usr/bin/bash"])
+    check("a shell that lost its x bits is not executable",
+          fs.login_shell_problem("/bin/bash"), "is not executable")
+    check("...nor is a directory", fs.login_shell_problem("/tmp"),
+          "is not executable")
+    # Wiped and rebuilt with a file of their own: theirs, and a shell.
+    fs, _sh = session(["rm -rf /usr/sbin", "mkdir /usr/sbin",
+                       "echo x > /usr/sbin/bash", "chmod 755 /usr/sbin/bash"])
+    fresh = fakeshell.VFS()
+    fresh.load_journal(fs.dump_journal())
+    fakeshell.Shell.seed_vfs(fresh)
+    check("a shell the attacker put back counts",
+          fresh.login_shell_problem("/usr/sbin/bash"), None)
 
     # -- the tombstone must not over-reach ----------------------------------
     got = survives("rm -f /usr/bin/curl", ["rm -f /usr/bin/curl"])

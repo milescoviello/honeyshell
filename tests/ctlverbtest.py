@@ -124,7 +124,7 @@ check("plain timedatectl still prints the table",
 check("localectl is on PATH", r("command -v localectl"), "/usr/bin/localectl",
       "systemd ships it; the box had two thirds of the trio")
 check("dpkg credits the package with it",
-      r("dpkg -L systemd 2>/dev/null | grep -c localectl"), "1")
+      r("dpkg -L systemd 2>/dev/null | grep -c '/usr/bin/localectl$'"), "1")
 loc = r("localectl")
 check("localectl prints the three rows", len(loc.splitlines()), 3,
       "got %r" % loc[:90])

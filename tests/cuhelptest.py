@@ -147,7 +147,9 @@ for cmd, want in (("cat /etc/hostname", "web01\n"),
 #     file list and never measured.
 claimed = set(fakeshell.Shell._PKG_FILES.get("coreutils", ()))
 builtins = set(fakeshell.Shell._BUILTINS)
-missing = sorted(claimed - set(cuhelp.HELP) - builtins - {"chroot"})
+# pinky's help is measured too: closurehelp, batch 35 (VM 940).
+missing = sorted(claimed - set(cuhelp.HELP) - builtins - {"chroot"}
+                 - set(fakeshell.closurehelp.HELP))
 check("every coreutils name has measured help, or a stated reason",
       missing, [],
       "chroot is not on the guest's PATH to measure and the six builtins "
@@ -271,6 +273,11 @@ r("printf 'a\nb\n' > /tmp/sw.txt")
 _short_bad = []
 for _n in sorted(cuhelp.HELP):
     for _ch, _takes in _documented_shorts(cuhelp.HELP[_n]):
+        # numfmt's "  -M   from first to M'th field" is the FIELDS range
+        # syntax, not an option: GNU numfmt refuses `numfmt -M` with
+        # "invalid option -- 'M'" (measured, debian:trixie).
+        if (_n, _ch) == ("numfmt", "M"):
+            continue
         if "invalid option" in r("%s -%s%s /tmp/sw.txt"
                                  % (_n, _ch, "1" if _takes else "")):
             _short_bad.append("%s -%s" % (_n, _ch))
@@ -410,8 +417,9 @@ check("--author alone changes nothing visible",
 check("--zero terminates every name with NUL",
       r("cd /tmp/at && ls --zero"), "d1\0f1\0l1\0",
       "a terminator, so the last name has one and there is no newline")
+# /tmp is tmpfs, where a directory allocates nothing: "total 0".
 check("...including a -l block's total line",
-      r("cd /tmp/at && ls -l --zero").startswith("total 4\0"), True)
+      r("cd /tmp/at && ls -l --zero").startswith("total 0\0"), True)
 check("...and no newline survives",
       "\n" in r("cd /tmp/at && ls --zero"), False)
 
@@ -468,11 +476,13 @@ r("rm -rf /tmp/itest; mkdir -p /tmp/itest; touch /tmp/itest/plain; "
   "cp /bin/true /tmp/itest/exe; chmod 755 /tmp/itest/exe; "
   "ln -sf plain /tmp/itest/lnk")
 check("-p marks a directory",
-      line0(r("ls -p /etc")), "alternatives/")
+      [x for x in r("ls -p /etc").split() if x.startswith("alternatives")],
+      ["alternatives/"])
 check("...and --indicator-style=slash is the same option",
       r("ls --indicator-style=slash /etc"), r("ls -p /etc"))
 check("...and --indicator-style=none marks nothing",
-      line0(r("ls --indicator-style=none /etc")), "alternatives")
+      [x for x in r("ls --indicator-style=none /etc").split()
+       if x.startswith("alternatives")], ["alternatives"])
 check("-p leaves an executable and a symlink alone",
       (r("ls -p /tmp/itest/exe").strip(), r("ls -p /tmp/itest/lnk").strip()),
       ("/tmp/itest/exe", "/tmp/itest/lnk"))

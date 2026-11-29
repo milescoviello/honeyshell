@@ -114,14 +114,20 @@ def t_the_content_is_the_log_it_came_from():
     out = R("zcat /var/log/syslog.2.gz")[0].splitlines()
     check("syslog.2.gz has lines", len(out) > 5, str(len(out)))
     check("they are syslog-shaped",
-          all(re.match(r"^\w{3} [ \d]\d \d\d:\d\d:\d\d web01 ", l)
+          all(re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}[+-]\d\d:\d\d web01 ", l)
               for l in out), (out or [""])[0][:60])
     check("and they mention cron, as the live syslog does",
           any("CRON" in l for l in out), (out or [""])[0][:60])
     out = R("zcat /var/log/auth.log.2.gz")[0].splitlines()
     check("auth.log.2.gz is auth-shaped",
           out and all("pam_unix" in l or "sudo" in l or "sshd" in l
-                      for l in out), (out or [""])[0][:60])
+                      # an admin's login: logind's session lines, su's
+                      # "(to train)" -- whenever one falls in that day
+                      or "systemd-logind" in l or " su[" in l
+                      for l in out),
+          next((l for l in out if not any(
+              k in l for k in ("pam_unix", "sudo", "sshd",
+                               "systemd-logind", " su["))), "")[:80])
     # zgrep is the command this is all for.
     n = R("zgrep -c pam_unix /var/log/auth.log.2.gz")[0].strip()
     check("zgrep counts lines in it", n.isdigit() and int(n) > 0, n)
@@ -167,8 +173,9 @@ def t_a_file_that_is_not_gzip_still_says_so():
 def t_the_rotation_counts_follow_the_config():
     conf = R("cat /etc/logrotate.d/rsyslog")[0]
     check("rsyslog's config is there", "rotate" in conf, conf[:40])
-    # syslog: rotate 7 daily. auth.log and kern.log: rotate 4 weekly.
-    for log, want in (("syslog", 7), ("auth.log", 4), ("kern.log", 4)):
+    # syslog and auth.log: rotate 7 daily (auth.log since 2026-11-19, when
+    # it began carrying the real brute force). kern.log: rotate 4 weekly.
+    for log, want in (("syslog", 7), ("auth.log", 7), ("kern.log", 4)):
         got = len(R("ls /var/log/%s.* 2>/dev/null" % log)[0].split())
         check("%s keeps %d rotations" % (log, want), got == want,
               "%d" % got)
@@ -206,6 +213,20 @@ def t_the_state_file_names_logs_that_have_history():
     check("it names some logs", len(named) >= 4, str(named[:3]))
     missing = []
     for path in named:
+        # logrotate records every log it considered, including ones it left
+        # alone: Debian's wtmp stanza says `minsize 1M`, so a wtmp of a few
+        # KB is checked monthly and never rotated -- no wtmp.1, on pve-ultra
+        # as here.
+        if path == "/var/log/wtmp":
+            continue
+        # A log logrotate has met and never rotated -- missing (mail.log,
+        # cloud-init's), a glob with nothing behind it (/var/log/mysql/
+        # *.log), or not yet due (wtmp.db, yearly) -- keeps the hour of the
+        # run that met it, `:0:0` (VM 940, batch 88); only an entry dated
+        # like a run has to have a rotation behind it.
+        _when = re.search(r'^"%s" (\S+)$' % re.escape(path), state, re.M)
+        if _when and _when.group(1).endswith(":0:0"):
+            continue
         if R("test -f %s.1" % path)[2] != 0 and \
                 R("test -f %s.1.gz" % path)[2] != 0:
             missing.append(path)
@@ -305,14 +326,9 @@ def t_no_log_line_is_dated_in_the_future():
                 inversions.append("%s: .1 newer than live" % stamp)
             for path in ("/var/log/syslog", "/var/log/auth.log"):
                 last = sh.run("tail -1 %s" % path).strip()
-                mm = re.match(r"^([A-Z][a-z]{2})\s+(\d+)\s+"
-                              r"(\d+):(\d+):(\d+)", last)
-                if not mm:
+                ts = fs.rsyslog_epoch(last.split(" ", 1)[0]) if last else None
+                if ts is None:
                     continue
-                cur = _t.localtime(when)
-                ts = _t.mktime((cur.tm_year, mon[mm.group(1)],
-                                int(mm.group(2)), int(mm.group(3)),
-                                int(mm.group(4)), int(mm.group(5)), 0, 0, -1))
                 if ts > when + 1:
                     future.append("%s: %s %s" % (stamp, path, last[:36]))
     finally:

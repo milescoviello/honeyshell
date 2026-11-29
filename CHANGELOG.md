@@ -4,6 +4,53 @@ Each entry is a question the emulator used to answer inconsistently, and every
 fix is pinned by a suite. The full list of suites, one line each, is in
 [SUITES.md](SUITES.md).
 
+## v0.4.0 — 2026-11-28
+
+Most of this release came from replaying sessions against a real Debian 13
+cloud VM and fixing every place the two disagreed.
+
+### Emulator fixes
+
+- **The package set is a real install's.** Every installed package carries
+  its measured file list, `dpkg -S`/`-L`/`-s` answer from it, `/usr/bin` and
+  `/usr/sbin` hold what trixie ships at its sizes and build dates, `awk` is
+  gawk, and the alternatives are the measured ones. Conffiles, the CA store,
+  udev's rules, `/etc` beyond the package lists and the cloud image's own
+  packages (cloud-init, vim, netcat, tcpdump, screen, AppArmor) are real.
+- **The package history adds up.** Upgrades, kernel installs and their
+  removals follow each package's changelog, and `dpkg.log`, apt's
+  `history.log`, unattended-upgrades' log, `/var/backups` and the files dpkg
+  unpacked all tell the same story.
+- **Files are dated by what made them.** A file is dated by its package's
+  build, the image, the first boot, or the admin command that wrote it.
+  Nothing is born before the filesystem, and nothing carries a date that no
+  record on the box accounts for.
+- **The admins' logins are one schedule.** `last`, `lastlog`, `auth.log`,
+  syslog and each account's `.bash_history` are read from it, and a login
+  under way shows up in `w`, `who`, `users`, `last`, `ps`, `loginctl` and
+  `ss` with its own pty.
+- **The machine's identity is in `persona.py`** (hostname, addresses, disks,
+  accounts, the workload), apart from the code that describes Debian 13.
+- **Hardware as the cloud kernel registers it:** `/dev`, `/sys/class`,
+  `/proc/devices`, the q35 AHCI CD-ROM, NVMe, the ESP's boot chain, ext4 and
+  e2fs tools, `blkid` and `lsblk`.
+- **Shell and commands:** GNU `rm`'s failsafes for `rm -rf /` and `.`; `ps
+  -t`, bundled `-fu`/`-fp`, and `-f` without `-e`; `git`, `tmux`, `jq` and
+  `patch`; Python's own reprs and error messages in the Python emulation;
+  UTF-8 end to end; `systemctl status` as trixie prints it.
+
+### Repository and testing
+
+- **344 suites**, up from 237, and **no known failures**: `scripttest.py`'s
+  three Python 3.13 traceback cases now match.
+- The slowest suites (`probesuite`, `lateraltest` and a few others) get an
+  hour in `run-suites.sh`, so a slower CI runner does not fail them on time.
+- The measured package files' bytes ship as `pkgfiles.zip` and
+  `pkgfiles2.zip`.
+- The export from the private tree now produces this repository's layout
+  directly, so the `tests/` move, the README and the runner checks survive
+  the next export.
+
 ## v0.3.0 — 2026-11-03
 
 ### Emulator fixes

@@ -21,7 +21,9 @@ journalled; a binary on disk that dpkg denies is worse than either answer.
 
 Output shapes -- the NEW packages block, Get:/Fetched lines, Selecting/
 Unpacking/Setting up, the REMOVED block -- were measured by installing and
-removing tcpdump on the real trixie guest. htop is not used here any
+removing tcpdump on the real trixie guest. The cloud image ships tcpdump
+(as VM 940 does, and so does this box now), so each test purges it first:
+that is the state the measurement started from. htop is not used here any
 more: this persona ships with it installed, so it cannot exercise the
 install path -- apt correctly answers "already the newest version".
 
@@ -45,7 +47,14 @@ PASS, FAIL = [], []
 def sh(user="root"):
     s = fs.Shell(fs.VFS(), peer="203.0.113.77", user=user)
     s.exec_mode = True
+    purge(s)
     return s
+
+
+def purge(s):
+    """The image's tcpdump out, as it was before the measured install."""
+    s.run("apt-get purge -y tcpdump >/dev/null 2>&1")
+    s._err.clear()
 
 
 def run(s, cmd):
@@ -71,8 +80,9 @@ def t_update_and_install_tell_one_story():
     s = sh()
     o, rc = run(s, "apt-get update")
     eq("update rc", rc, 0)
-    check("it claims the archive is reachable", "Hit:1 http://deb.debian.org"
-          in o, o[:60])
+    # The genericcloud mirror lists first (VM 940, batches 1, 69).
+    check("it claims the archive is reachable",
+          "Hit:3 https://deb.debian.org/debian trixie InRelease" in o, o[:60])
     o2, rc2 = run(s, "apt-get install -y tcpdump")
     eq("so an archive package installs", rc2, 0)
     check("and is not 'unable to locate'",
@@ -86,12 +96,16 @@ def t_update_and_install_tell_one_story():
 def t_install_prints_what_apt_prints():
     s = sh()
     o, _ = run(s, "apt-get install -y tcpdump")
-    for frag in ("Reading package lists... Done",
+    # Over an exec channel apt draws no " Done" (trixie, 2026-11-23). The
+    # size is trixie's index's: tcpdump_4.99.5-2 is 471048 bytes (refdiff
+    # 60); 502 kB was the table's own guess.
+    for frag in ("Reading package lists...\n",
                  "The following NEW packages will be installed:",
                  "0 upgraded, 1 newly installed, 0 to remove",
-                 "Need to get 502 kB of archives.",
-                 "Get:1 http://deb.debian.org/debian trixie/main amd64 tcpdump",
-                 "Fetched 502 kB",
+                 "Need to get 471 kB of archives.",
+                 "Get:1 file:/etc/apt/mirrors/debian.list Mirrorlist [30 B]",
+                 "Get:2 https://deb.debian.org/debian trixie/main amd64 tcpdump",
+                 "Fetched 471 kB",
                  "Selecting previously unselected package tcpdump.",
                  "Preparing to unpack .../tcpdump_4.99.5-2_amd64.deb ...",
                  "Unpacking tcpdump (4.99.5-2) ...",
@@ -172,6 +186,8 @@ def t_the_install_is_logged():
     s = fs.Shell(fs.VFS(), peer="203.0.113.77",
                  log=lambda **kw: seen.append(kw))
     s.exec_mode = True
+    purge(s)
+    del seen[:]
     run(s, "apt-get install -y tcpdump")
     evs = [e for e in seen if e.get("event") == "apt_install"]
     eq("one event", len(evs), 1)
@@ -194,7 +210,12 @@ def t_remove_actually_removes():
     o2, rc2 = run(s, "command -v tcpdump")
     eq("the binary is gone", rc2, 1)
     o3, _ = run(s, "dpkg -l tcpdump | tail -1")
-    check("dpkg agrees", "no packages found matching tcpdump" in o3, o3[:70])
+    # tcpdump ships a conffile (its AppArmor profile), so `remove` leaves
+    # dpkg's "rc" row behind, as on trixie; only purge clears it.
+    check("dpkg agrees", o3.startswith("rc  tcpdump "), o3[:70])
+    o4, _ = run(s, "apt-get purge -y tcpdump >/dev/null; dpkg -l tcpdump")
+    check("...and purge clears it", "no packages found" in o4 or o4 == "",
+          o4[:70])
 
 
 def t_removing_a_preinstalled_package():
@@ -209,9 +230,18 @@ def t_removing_a_preinstalled_package():
     eq("and running it is command not found", rc3, 127)
     check("not a stock-binary usage error", "missing operand" not in o3,
           o3[:60])
+    # Removed, no conffiles: dpkg keeps it as not-installed, so asking
+    # by name gets the "un" row (trixie, refdiff batch 7); only a purge
+    # forgets it.
     o4, _ = run(s, "dpkg -l curl | tail -1")
-    check("dpkg has forgotten it",
-          "no packages found matching curl" in o4, o4[:70])
+    check("dpkg has it as not installed",
+          o4.startswith("un  curl ") and "<none>" in o4, o4[:70])
+    # curl stays known because pciutils Suggests it; nano, which nothing
+    # names, is forgotten once purged (both measured on trixie).
+    s2 = sh()
+    o5, _ = run(s2, "apt-get purge -y nano >/dev/null; dpkg -l nano")
+    check("...and purging an unreferenced one forgets it",
+          "ii" not in o5 and "un " not in o5 and "rc " not in o5, o5[:70])
 
 
 def t_the_removal_is_logged():
@@ -253,19 +283,21 @@ def t_the_state_survives_a_reconnect():
     v = fs.VFS()
     s = fs.Shell(v, peer="203.0.113.77")
     s.exec_mode = True
-    run(s, "apt-get install -y jq")
+    # strace, not jq: jq is the admin's own since the second apt run
+    # (gitinstdata), so installing it again records nothing.
+    run(s, "apt-get install -y strace")
     added = {k: list(x) for k, x in getattr(v, "apt_added", {}).items()}
-    check("the install is recorded on the filesystem object", "jq" in added,
-          added)
+    check("the install is recorded on the filesystem object",
+          "strace" in added, added)
     v2 = fs.VFS()
     v2.apt_added = {k: (x[0], x[1], x[2], tuple(x[3]))
                     for k, x in added.items()}
     v2.apt_removed = set(getattr(v, "apt_removed", set()))
     s2 = fs.Shell(v2, peer="203.0.113.77")
     s2.exec_mode = True
-    o, _ = run(s2, "dpkg -l jq | tail -1")
+    o, _ = run(s2, "dpkg -l strace | tail -1")
     check("and a restored session still has the package",
-          o.startswith("ii  jq"), o[:60])
+          o.startswith("ii  strace"), o[:60])
 
 
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("t_")]

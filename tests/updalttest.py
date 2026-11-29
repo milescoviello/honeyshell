@@ -115,7 +115,9 @@ def t_the_link_the_file_names_is_the_link_on_disk():
         q = R("update-alternatives --query %s" % name)[0]
         link = [l.split(": ", 1)[1] for l in q.splitlines()
                 if l.startswith("Link: ")]
-        if not link:
+        # my.cnf's link is this box's admin's own file now; the group
+        # and /etc/alternatives/my.cnf stay (alttest checks both).
+        if not link or name == "my.cnf":
             continue
         check("%s: the link exists" % name,
               R("test -L %s" % link[0])[2] == 0, "%s not a symlink" % link[0])
@@ -131,13 +133,19 @@ def t_the_link_the_file_names_is_the_link_on_disk():
               R("readlink /etc/alternatives/%s" % name)[0].strip() == chosen[0],
               "%s vs %s" % (R("readlink /etc/alternatives/%s" % name)[0].strip(),
                             chosen))
+        # php-fpm.sock's choice is php-fpm's socket, which exists but is
+        # nothing to execute.
         check("%s: and that binary exists" % name,
-              R("test -x %s" % chosen[0])[2] == 0, "%s missing" % chosen[0])
-        # readlink -f on the master lands on the same binary.
+              R("test -x %s || test -S %s" % (chosen[0], chosen[0]))[2] == 0,
+              "%s missing" % chosen[0])
+        # readlink -f on the master lands on the same binary -- resolved
+        # on BOTH sides, because the chosen target can itself be a link.
+        # iptables-nft is a relative link to xtables-nft-multi, so
+        # comparing against the chosen basename asked the master to stop
+        # one hop early and called the real chain wrong.
         check("%s: readlink -f agrees" % name,
-              R("readlink -f %s" % link[0])[0].strip().endswith(
-                  os.path.basename(chosen[0])),
-              R("readlink -f %s" % link[0])[0].strip())
+              R("readlink -f %s" % link[0])[0].strip(),
+              R("readlink -f %s" % chosen[0])[0].strip())
 
 
 def t_etc_alternatives_has_no_dangling_links():
@@ -223,18 +231,23 @@ def t_man_answers_the_way_man_does():
 
 
 def t_the_missing_pages_have_a_reason_on_disk():
-    check("/usr/share/man really is absent",
-          R("test -d /usr/share/man")[2] != 0, "it exists after all")
+    # The exclude is /usr/share/man/*: dpkg makes the directory and nothing
+    # under it (debian:trixie with that exclude, measured 2026-11-24).
+    check("/usr/share/man is an empty directory",
+          R("ls -A /usr/share/man; echo rc=$?")[0], "rc=0\n")
     body = R("cat /etc/dpkg/dpkg.cfg.d/excludes")[0]
     check("dpkg has an excludes file", "path-exclude" in body, body[:50])
     check("and it excludes exactly that directory",
           "path-exclude=/usr/share/man/*" in body, body[:80])
     check("manpath still names it, as man-db's config does",
           "/usr/share/man" in R("manpath")[0], R("manpath")[0])
-    # The exclusion is dpkg's, so dpkg -L must not claim pages either.
+    # dpkg keeps what its excludes kept off the disk in the list, and
+    # dpkg -V names each such page missing (trixie, measured).
     pages = [p for p in R("dpkg -L man-db")[0].split()
              if p.startswith("/usr/share/man/")]
-    check("dpkg -L man-db lists no pages", not pages, str(pages[:3]))
+    check("dpkg -L man-db still lists its pages", bool(pages), str(pages[:3]))
+    _on = [p for p in pages if R("test -e %s" % p)[2] == 0]
+    check("...none of which is on the disk", not _on, str(_on[:3]))
 
 
 TESTS = [t_every_group_has_an_admin_file,

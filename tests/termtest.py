@@ -49,9 +49,11 @@ NAMES = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda "
          "mu nu xi omicron pi rho sigma verylongname_here tau")
 
 
-def sh(cols=80, rows=24, term="xterm", interactive=False):
+def sh(cols=80, rows=24, term="xterm", interactive=False, pty=True):
     s = fs.Shell(fs.VFS(), peer="203.0.113.77")
     s.exec_mode = not interactive
+    # A size is a pty's: these model `ssh -tt` unless told otherwise.
+    s.has_pty = pty
     s.cols, s.rows, s.term = cols, rows, term
     s.vars["TERM"] = term
     return s
@@ -178,7 +180,7 @@ def t_ls_columns_match_real_coreutils():
 
 
 def t_ls_respects_where_its_output_goes():
-    s = sh(cols=200)
+    s = sh(cols=200, pty=False)
     run(s, "mkdir -p /lsref && cd /lsref && touch " + NAMES)
     # Not a terminal: one per line, which is what every pipeline sees.
     o, _ = run(s, "cd /lsref && ls")
@@ -238,11 +240,14 @@ def t_ls_column_count_follows_the_terminal_width():
 
 def t_a_session_with_no_pty_still_answers():
     """ssh host 'cmd' has no terminal; the defaults must still be sane."""
-    s = sh(80, 24, term="dumb")
+    s = sh(80, 24, term="dumb", pty=False)
     o, rc = run(s, "tput cols")
     eq("tput cols without a pty", (o.strip(), rc), ("80", 0))
-    o, _ = run(s, "stty size")
-    eq("stty size without a pty", o.strip(), "24 80")
+    # stty asks the terminal, and there is none: trixie through sshd with
+    # a command and no pty says this and exits 1 (F269).
+    o, rc = run(s, "stty size")
+    eq("stty size without a pty", (o.strip(), rc),
+       ("stty: 'standard input': Inappropriate ioctl for device", 1))
     o, _ = run(s, "echo $TERM")
     eq("$TERM is dumb", o.strip(), "dumb")
 

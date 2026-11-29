@@ -116,6 +116,19 @@ def main():
     check("...and says so on stderr, as crontab(1) does",
           "no crontab for" in err, True, err[:60])
 
+    # systemd reads neither a comment nor the target of a `-` prefixed
+    # EnvironmentFile=, which is optional by definition: the packaged
+    # mariadb.service names /etc/systemd/system/mariadb.service.d/
+    # MY_SPECIAL.conf in a comment and EnvironmentFile=-/run/mariadb-wsrep-
+    # new-cluster, and trixie has neither.
+    sources["systemd units"] = "\n".join(
+        ln for ln in sources["systemd units"].splitlines()
+        if not ln.lstrip().startswith(("#", ";"))
+        and not ln.startswith("EnvironmentFile=-")
+        # A negated condition names a path that must NOT exist: ssh.service's
+        # ConditionPathExists=!/etc/ssh/sshd_not_to_be_run, read through the
+        # sshd.service alias in /etc (VM 940, batch 69).
+        and not re.match(r"Condition\w+=\|?!", ln))
     named = {}
     for label, text in sources.items():
         for m in PATH_RE.findall(text):
@@ -153,7 +166,10 @@ def main():
         owners = named.get(p, set())
         if owners == {"systemd units"}:
             unit = ""
-            for f in run("ls /etc/systemd/system/*.service 2>/dev/null").split():
+            # Unit files an admin put there, not the aliases systemctl
+            # enable links in (sshd.service -> ssh.service, VM 940).
+            for f in run("find /etc/systemd/system -maxdepth 1 -type f "
+                         "-name '*.service' 2>/dev/null").split():
                 if p in run("cat %s 2>/dev/null" % f):
                     unit = os.path.basename(f)
                     break
@@ -176,7 +192,7 @@ def main():
             ("/etc/php/8.4/fpm/pool.d/www.conf", "listen =", "its www pool"),
             ("/etc/dcgm-exporter/dcp-metrics-included.csv", "DCGM_FI_DEV_",
              "the metric list dcgm-exporter is started with"),
-            ("/usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron", "#!/bin/",
+            ("/usr/libexec/e2fsprogs/e2scrub_all_cron", "#!/bin/",
              "the cron.d target"),
             ("/data/runs/sft-70b/config.yaml", "output_dir",
              "the training run's own directory"),
@@ -186,7 +202,7 @@ def main():
               needle in body, True, body[:60])
 
     check("e2scrub_all_cron is executable",
-          run("test -x /usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron "
+          run("test -x /usr/libexec/e2fsprogs/e2scrub_all_cron "
               "&& echo Y || echo N").strip(), "Y")
     check("the removed Laravel app really is gone",
           run("test -e /var/www/artisan && echo Y || echo N").strip(), "N",

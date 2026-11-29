@@ -28,15 +28,14 @@ What it found:
     wtmp a multiple of the 384-byte record, btmp and lastlog empty.
   - "1 user" in uptime/w was a literal and could not follow utmp.
 
-/run/utmp WAS deliberately absent here, because it does not exist on real
-trixie either -- systemd dropped utmp for logind. That was measured, not
-guessed. It was reversed by the session sweep for a reason worth recording:
-the box was only half a trixie. It kept a wtmp login history and answered
-`last`, which a real trixie does not, while who/w/users all read a
-/run/utmp that was not there. Half of one story and half of the other is
-detectable by comparing two commands; a complete story is not. The box now
-commits to the utmp-era half, because that is the half carrying the bait
-attackers have actually been seen chasing.
+/run/utmp was absent here once, because it does not exist on real trixie
+-- systemd dropped utmp for logind. A later sweep put one back on the
+belief that a real trixie also keeps no wtmp history, so the box was half
+of one story and half of the other. Sweep 346 measured both halves: the
+guest and pve-ultra have no /run/utmp *and* sshd still writes
+/var/log/wtmp (wtmpdb, which `last` reads, too). One story after all, and
+the box tells it now: no /run/utmp, who/w/users from logind, `last` from
+wtmp.
 
 Run from `honeypot/`, or on the guest.
 """
@@ -159,17 +158,22 @@ def t_still_logged_in_means_a_utmp_entry():
     who, _ = run(s, "who")
     live = [l for l in last.splitlines() if "still logged in" in l]
     ttys_last = sorted(l.split()[1] for l in live)
-    ttys_who = sorted(l.split()[1] for l in who.splitlines() if l.strip())
+    # who's line is logind's "sshd pts/0" on trixie; the tty is its end.
+    ttys_who = sorted(l.split()[2] if l.split()[1] == "sshd" else l.split()[1]
+                      for l in who.splitlines() if l.strip())
     eq("every 'still logged in' has a who entry", ttys_last, ttys_who)
 
 
 def t_agetty_owns_tty1():
     """If agetty is on tty1, nobody is logged in there."""
     s = sh()
-    o, _ = run(s, "ps -eo args --no-headers")
+    # From ps's TTY column: trixie's agetty is given "-", not the tty.
+    o, _ = run(s, "ps -eo tty=,comm= --no-headers")
     if "agetty" not in o:
         return
-    check("agetty holds tty1", "tty1" in o, "agetty not on tty1")
+    check("agetty holds tty1",
+          any(l.split() == ["tty1", "agetty"] for l in o.splitlines()),
+          "agetty not on tty1")
     who, _ = run(s, "who")
     check("so who shows no tty1 session",
           not any(l.split()[1:2] == ["tty1"]
@@ -275,8 +279,10 @@ def t_our_own_session_is_in_auth_log():
 
 def t_auth_log_grows_with_the_session():
     """Two different peers must not produce identical auth.log tails."""
-    a, _ = run(sh(peer="198.51.100.1"), "tail -3 /var/log/auth.log")
-    b, _ = run(sh(peer="198.51.100.2"), "tail -3 /var/log/auth.log")
+    # Six lines: the login's own three, then the user manager's PAM
+    # session and its logind number, as on pve-ultra.
+    a, _ = run(sh(peer="198.51.100.1"), "tail -6 /var/log/auth.log")
+    b, _ = run(sh(peer="198.51.100.2"), "tail -6 /var/log/auth.log")
     check("the tail reflects who is connected", a != b, "identical")
     check("each names its own peer",
           "198.51.100.1" in a and "198.51.100.2" in b, "peer missing")
@@ -286,8 +292,9 @@ def t_auth_log_grows_with_the_session():
 def t_utmp_family_ownership_and_size():
     s = sh()
     # Measured on the guest: group utmp, and the modes differ per file.
+    # No faillog on trixie: shadow 4.17 dropped it (VM 940, batch 79).
     for f, mode in (("wtmp", "664"), ("btmp", "660"),
-                    ("lastlog", "664"), ("faillog", "664")):
+                    ("lastlog", "664")):
         o, _ = run(s, "stat -c '%U %G %a' /var/log/" + f)
         eq("/var/log/%s ownership and mode" % f, o.strip(),
            "root utmp " + mode)
@@ -312,23 +319,19 @@ def t_utmp_family_ownership_and_size():
         eq("/var/log/%s is empty" % f, o.strip(), "0")
 
 
-def t_run_utmp_backs_the_commands_that_read_it():
-    """who, w and users all source /run/utmp, so it has to be there."""
+def t_no_run_utmp_and_logind_backs_who():
+    """trixie has no /run/utmp: who, w and users ask logind, whose live
+    sessions are /run/systemd/sessions/N. Measured on the guest and on
+    pve-ultra, 2026-11-19."""
     s = sh()
     o, rc = run(s, "ls -l /run/utmp")
-    check("/run/utmp exists", rc == 0, o[:60])
-    check("owned by group utmp like the rest of the family", " utmp " in o,
-          o[:60])
+    check("/run/utmp does not exist", rc != 0 and "No such file" in o, o[:60])
     o, rc = run(s, "who")
     check("who reports a session", rc == 0 and o.strip(),
           "who produced nothing")
-    size, _ = run(s, "wc -c < /run/utmp")
-    n = int(size.strip())
-    check("utmp is a whole number of 384-byte records", n % 384 == 0, size)
+    n, _ = run(s, "grep -l '^CLASS=user$' /run/systemd/sessions/* | wc -l")
     users, _ = run(s, "who | wc -l")
-    # Boot and run-level records, plus one per live session.
-    check("utmp holds the sessions who reports", n // 384 == 2 + int(users),
-          "%d records vs %s sessions" % (n // 384, users.strip()))
+    check("logind holds the sessions who reports", n.strip(), users.strip())
 
 
 def t_syslog_trio_ownership():
@@ -549,7 +552,7 @@ TESTS = [t_rsyslog_backs_its_own_log_files, t_boot_records_agree, t_rsyslogd_pro
          t_agetty_owns_tty1, t_lastlog_is_not_older_than_last,
          t_lastlog_is_sized_by_who_has_logged_in,
          t_our_own_session_is_in_auth_log, t_auth_log_grows_with_the_session,
-         t_utmp_family_ownership_and_size, t_run_utmp_backs_the_commands_that_read_it,
+         t_utmp_family_ownership_and_size, t_no_run_utmp_and_logind_backs_who,
          t_syslog_trio_ownership, t_log_timestamps_are_not_in_the_future,
          t_logrotate_knows_about_these_files,
          t_the_access_log_records_the_whole_request_line,

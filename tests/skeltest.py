@@ -213,10 +213,11 @@ def t_subuid_and_subgid_exist_and_move_together():
           == R("grep '^eviluser:' /etc/subuid", s)[0], "differ")
     f = R("grep '^eviluser:' /etc/subuid", s)[0].strip().split(":")
     check("the range is SUB_UID_COUNT wide", f[2:3] == ["65536"], str(f))
-    check("and starts past the existing one", f[1:2] == ["165536"], str(f))
+    # deploy's and mlops' ranges are there already (VM 940's two useradds).
+    check("and starts past the existing ones", f[1:2] == ["231072"], str(f))
     R("useradd -m third", s)
     g = R("grep '^third:' /etc/subuid", s)[0].strip().split(":")
-    check("a third account starts past the second", g[1:2] == ["231072"],
+    check("a third account starts past the second", g[1:2] == ["296608"],
           str(g))
     check("no account has two ranges",
           R("cut -d: -f1 /etc/subuid | sort | uniq -d", s)[0].strip() == "",

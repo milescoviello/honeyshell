@@ -80,6 +80,15 @@ def run(s, cmd):
     return s.last_rc, out, err.strip()
 
 
+def runv(s, cmd):
+    """run(), less the lines for man pages: this box's dpkg excludes them
+    from the disk and dpkg -V names each one missing (trixie, measured) --
+    the checks here are about the files that are on it."""
+    rc, out, err = run(s, cmd)
+    return rc, "".join(l for l in out.splitlines(True)
+                       if not l.startswith("missing     /usr/share/man/")), err
+
+
 def restart(v):
     """What the service does: fresh VFS, replay, then build a Shell.
 
@@ -99,7 +108,7 @@ def restart(v):
 
 def t_verify_is_a_recognised_action():
     _, s = box()
-    rc, out, err = run(s, "dpkg -V procps")
+    rc, out, err = runv(s, "dpkg -V procps")
     check("dpkg -V is an action", "need an action option" not in err, err[:60])
     eq("a pristine package verifies silently", (rc, out), (0, ""))
 
@@ -107,7 +116,7 @@ def t_verify_is_a_recognised_action():
 def t_a_replaced_binary_is_reported():
     _, s = box()
     run(s, "echo tampered > /usr/bin/ps")
-    rc, out, _ = run(s, "dpkg -V procps")
+    rc, out, _ = runv(s, "dpkg -V procps")
     eq("a rewritten binary", out, "??5??????   /usr/bin/ps\n")
     eq("...and the status stays 0", rc, 0)
 
@@ -115,7 +124,7 @@ def t_a_replaced_binary_is_reported():
 def t_a_deleted_binary_is_reported_as_missing():
     _, s = box()
     run(s, "rm -f /usr/bin/pgrep")
-    rc, out, _ = run(s, "dpkg -V procps")
+    rc, out, _ = runv(s, "dpkg -V procps")
     eq("a deleted binary", out, "missing     /usr/bin/pgrep\n")
     eq("...and the status stays 0", rc, 0)
 
@@ -124,7 +133,7 @@ def t_both_kinds_sort_by_path():
     _, s = box()
     run(s, "rm -f /usr/bin/pgrep")
     run(s, "echo tampered > /usr/bin/ps")
-    _, out, _ = run(s, "dpkg -V procps")
+    _, out, _ = runv(s, "dpkg -V procps")
     eq("sorted by path, not by kind", out,
        "missing     /usr/bin/pgrep\n??5??????   /usr/bin/ps\n")
     # Both flag strings pad into the same 12-wide column, so the paths align.
@@ -135,14 +144,14 @@ def t_both_kinds_sort_by_path():
 def t_the_long_form_is_identical():
     _, s = box()
     run(s, "echo tampered > /usr/bin/ps")
-    a = run(s, "dpkg -V procps")
-    b = run(s, "dpkg --verify procps")
+    a = runv(s, "dpkg -V procps")
+    b = runv(s, "dpkg --verify procps")
     eq("--verify matches -V", b, a)
 
 
 def t_an_unknown_package_is_an_error():
     _, s = box()
-    rc, out, err = run(s, "dpkg -V nosuchpkg")
+    rc, out, err = runv(s, "dpkg -V nosuchpkg")
     eq("unknown package rc", rc, 1)
     eq("unknown package message", err,
        "dpkg: package 'nosuchpkg' is not installed")
@@ -152,7 +161,7 @@ def t_an_unknown_package_is_an_error():
 def t_no_argument_verifies_everything():
     _, s = box()
     run(s, "echo tampered > /usr/bin/ps")
-    rc, out, _ = run(s, "dpkg -V")
+    rc, out, _ = runv(s, "dpkg -V")
     check("bare dpkg -V finds it", "/usr/bin/ps" in out, out[:60])
     eq("bare dpkg -V status", rc, 0)
 
@@ -163,7 +172,7 @@ def t_a_mode_change_alone_is_not_tampering():
     backwards would flag the mode instead of the content."""
     _, s = box()
     run(s, "chmod 700 /usr/bin/top")
-    _, out, _ = run(s, "dpkg -V procps")
+    _, out, _ = runv(s, "dpkg -V procps")
     eq("chmod alone reports clean", out, "")
     # ...but the mode really did change, so this is not a no-op emulator.
     _, mode, _ = run(s, "stat -c %a /usr/bin/top")
@@ -178,7 +187,7 @@ def t_verify_agrees_with_listfiles_about_paths():
     files = {ln for ln in listed.split() if ln.startswith("/usr/")
              and "/doc/" not in ln}
     run(s, "rm -f /usr/bin/pgrep")
-    _, out, _ = run(s, "dpkg -V procps")
+    _, out, _ = runv(s, "dpkg -V procps")
     reported = {ln.split()[-1] for ln in out.splitlines()}
     check("every path -V reports was one -L listed",
           reported <= files, "extra: %s" % (reported - files))
@@ -196,7 +205,7 @@ def t_a_deleted_binary_stays_deleted_across_a_restart():
     eq("command -v still fails", rc, 1)
     _, _, err = run(s2, "ls /usr/bin/pgrep")
     check("ls still says it is absent", "No such file" in err, err[:60])
-    _, out, _ = run(s2, "dpkg -V procps")
+    _, out, _ = runv(s2, "dpkg -V procps")
     eq("and dpkg -V still says missing", out,
        "missing     /usr/bin/pgrep\n")
 
@@ -205,7 +214,7 @@ def t_a_replaced_binary_stays_replaced_across_a_restart():
     v, s = box()
     run(s, "echo tampered > /usr/bin/ps")
     v2, s2 = restart(v)
-    _, out, _ = run(s2, "dpkg -V procps")
+    _, out, _ = runv(s2, "dpkg -V procps")
     eq("still reported after a restart", out, "??5??????   /usr/bin/ps\n")
     _, body, _ = run(s2, "cat /usr/bin/ps")
     eq("and the attacker's bytes are what is there", body, "tampered\n")
@@ -217,10 +226,10 @@ def t_delete_then_recreate_reads_as_modified_not_missing():
     run(s, "rm -f /usr/bin/ps")
     run(s, "echo '#!/bin/sh' > /usr/bin/ps")
     run(s, "chmod 111 /usr/bin/ps")
-    _, out, _ = run(s, "dpkg -V procps")
+    _, out, _ = runv(s, "dpkg -V procps")
     eq("present but wrong, not missing", out, "??5??????   /usr/bin/ps\n")
     v2, s2 = restart(v)
-    _, out2, _ = run(s2, "dpkg -V procps")
+    _, out2, _ = runv(s2, "dpkg -V procps")
     eq("...and the same after a restart", out2,
        "??5??????   /usr/bin/ps\n")
     check("the file exists again after restart",
@@ -231,7 +240,7 @@ def t_an_untouched_box_is_clean_after_a_restart():
     """The other half: the fix must not make a pristine box look tampered."""
     v, _s = box()
     v2, s2 = restart(v)
-    _, out, _ = run(s2, "dpkg -V")
+    _, out, _ = runv(s2, "dpkg -V")
     eq("a box nobody touched verifies silently", out, "")
     check("and its binaries are all present", v2.exists("/usr/bin/pgrep")
           and v2.exists("/usr/bin/ps"))

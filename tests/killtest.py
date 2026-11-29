@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Killing one process is not stopping the service.
 
 Fifty-fourth coherence sweep. Every actor this week hunted processes.
@@ -52,11 +57,6 @@ every process a new pid.
 Run from `honeypot/`, or on the guest.
 """
 
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
-
 import os
 import re
 import sys
@@ -104,14 +104,24 @@ def active(s, unit="nginx"):
 
 def t_ps_and_proc_agree_on_the_count():
     s = shell()
-    a = int(s.run("ps -e --no-headers | wc -l").strip())
+    # Each side counts its own pipeline, as on a real box: ps and wc on
+    # one, ls and wc on the other -- and only ps lists itself here, since
+    # /proc holds no transient processes. Count ps's view less those two.
+    me = s.run("echo $$").strip()
+    a = len([l for l in s.run("ps -e --no-headers -o ppid=,comm=")
+             .splitlines() if l.split() and not (l.split()[0] == me
+                                                 and l.split()[1] == "ps")])
     b = int(s.run("ls -d /proc/[0-9]* | wc -l").strip())
     eq("ps count == /proc count", a, b)
 
 
 def t_every_pid_ps_lists_has_a_proc_dir():
     s = shell()
-    for p in s.run("ps -e --no-headers -o pid=").split():
+    me = s.run("echo $$").strip()
+    for l in s.run("ps -e --no-headers -o pid=,ppid=,comm=").splitlines():
+        p, pp, comm = l.split()[:3]
+        if pp == me and comm == "ps":
+            continue            # the ps itself, which has exited by now
         out = s.run("test -d /proc/%s && echo Y" % p).strip()
         eq("/proc/%s exists" % p, out, "Y")
 

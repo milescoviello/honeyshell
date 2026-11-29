@@ -77,7 +77,11 @@ def sudo_lines(s):
     # not fallen due yet and lives only in auth.log.1 -- the history is
     # continuous across the pair, not inside either one alone. Reading only
     # the live file made this suite pass six days a week.
-    return [l for l in R("cat /var/log/auth.log.1 /var/log/auth.log",
+    # Daily rotation since 2026-11-19, so the chain is seven files long and
+    # the weekly example can be in any of them: read it oldest first.
+    chain = " ".join(["/var/log/auth.log.%d.gz" % n for n in range(7, 1, -1)]
+                     + ["/var/log/auth.log.1", "/var/log/auth.log"])
+    return [l for l in R("zcat -f %s 2>/dev/null" % chain,
                          s)[0].splitlines()
             if " sudo[" in l or " sudo: " in l]
 
@@ -93,12 +97,15 @@ def t_a_permitted_command_is_logged():
     check("sudo wrote three lines", len(after) - before == 3,
           "%d new" % (len(after) - before))
     got = after[-3:]
-    m = re.match(r"^\w{3} [ \d]\d [\d:]{8} web01 sudo\[(\d+)\]:  root : "
+    # VM 940's auth.log (refdiff 108-109): "sudo:" with no pid -- sudo
+    # opens syslog without LOG_PID -- and the user right-aligned in eight.
+    m = re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}[+-]\d\d:\d\d web01 "
+                 r"sudo:     root : "
                  r"TTY=pts/0 ; PWD=/root ; USER=root ; COMMAND=(\S+)$", got[0])
     check("the command line has the guest's shape", m is not None, got[0])
     if not m:
         return
-    pid, cmd = m.group(1), m.group(2)
+    cmd = m.group(1)
     check("the command is an absolute path", cmd.startswith("/"), cmd)
     check("...and it is the binary which resolves",
           cmd == R("which true", s)[0].strip(), cmd)
@@ -107,8 +114,14 @@ def t_a_permitted_command_is_logged():
           "user root(uid=0) by root(uid=0)" in got[1], got[1][-70:])
     check("and closed", "session closed for user root" in got[2],
           got[2][-50:])
-    check("all three share one pid",
-          all(("sudo[%s]:" % pid) in l for l in got), str([l[:40] for l in got]))
+    check("none of the three carries a pid in the file",
+          not any(re.search(r" sudo\[\d+\]", l) for l in got),
+          str([l[:40] for l in got]))
+    jr = R("journalctl -t sudo -n 3 --no-pager", s)[0].splitlines()
+    jp = {re.search(r"sudo\[(\d+)\]", l).group(1) for l in jr
+          if re.search(r"sudo\[(\d+)\]", l)}
+    check("...and in the journal all three share one", len(jp) == 1,
+          str(jr[:1]))
 
 
 def t_each_invocation_gets_its_own_pid():
@@ -116,7 +129,9 @@ def t_each_invocation_gets_its_own_pid():
     R("sudo true", s)
     R("sudo id", s)
     lines = sudo_lines(s)[-6:]
-    pids = {re.search(r"sudo\[(\d+)\]", l).group(1) for l in lines
+    # The file has no pid for sudo; the journal has one per run.
+    jr = R("journalctl -t sudo -n 6 --no-pager", s)[0].splitlines()
+    pids = {re.search(r"sudo\[(\d+)\]", l).group(1) for l in jr
             if re.search(r"sudo\[(\d+)\]", l)}
     check("two invocations, two pids", len(pids) == 2, str(sorted(pids)))
     cmds = [l for l in lines if "COMMAND=" in l]
@@ -148,21 +163,27 @@ def t_a_refusal_is_reported():
     out, err, rc = R("su - nobody2 -c 'sudo id'", s)
     check("sudo refuses", rc != 0 or "not in the sudoers file" in err,
           err[:60])
-    check("and says it will report it",
-          "This incident will be reported" in err, err[:80])
+    # Asked for a password first, with no tty to read it from -- trixie,
+    # measured 2026-11-23; the refusal is still logged.
+    check("and asks for the password it cannot read",
+          "a password is required" in err, err[:80])
     after = sudo_lines(s)
     check("...and does", len(after) > before,
           "%d then %d" % (before, len(after)))
     if len(after) <= before:
         return
     line = after[-1]
-    check("the refusal names the user twice, as sudo does",
-          re.search(r"sudo\[\d+\]:   nobody2 : nobody2 NOT in sudoers ; ",
+    # trixie's sudo 1.9.16p2, measured 2026-11-23: "user NOT in sudoers"
+    # (the word user, not the name again), and with no tty to read a
+    # password from, pam_unix's line above it.
+    check("the refusal is worded as trixie's sudo words it",
+          re.search(r"sudo:  nobody2 : user NOT in sudoers ; ",
                     line), line[-90:])
     check("with the command it refused",
           line.rstrip().endswith("/usr/bin/id"), line[-40:])
-    check("a refusal is one line, not three",
-          len(after) - before == 1, "%d" % (len(after) - before))
+    check("a refusal is pam's line and sudo's, not three",
+          len(after) - before == 2 and "auth could not identify password "
+          "for [nobody2]" in after[-2], "%d" % (len(after) - before))
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +194,15 @@ def t_the_journal_shows_what_auth_log_shows():
     R("sudo true", s)
     auth = sudo_lines(s)[-3:]
     jrnl = R("journalctl -t sudo -n 3 --no-pager", s)[0].splitlines()
-    check("journalctl -t sudo has the same three lines", jrnl == auth,
+    # The same events, each in its own store's stamp: journalctl prints the
+    # short `Nov 19 21:01:21`, rsyslog's file has RFC 3339.
+    def _body(l, fields):
+        parts = l.split(None, fields)
+        return parts[fields] if len(parts) > fields else l
+    # ...less the pid, which journald keeps and rsyslog's file never had.
+    check("journalctl -t sudo has the same three lines",
+          [re.sub(r"^sudo\[\d+\]:", "sudo:", _body(l, 4)) for l in jrnl]
+          == [_body(l, 2) for l in auth],
           "%s vs %s" % (jrnl[-1:], auth[-1:]))
     # ...and -u, which is the other way of asking.
     check("the identifier filter is sudo's",
@@ -184,32 +213,35 @@ def t_the_journal_shows_what_auth_log_shows():
           "leaked into CRON")
 
 
-def t_the_seeded_example_and_a_live_one_look_alike():
-    """The box shipped one sudo line. A new one has to be the same shape."""
+def t_the_admins_sudo_and_a_live_one_look_alike():
+    """A sudo line the admins left (adminlog) and a new one are the same
+    shape -- and each admin line falls inside a session `last` shows."""
     s = sh()
-    seeded = [l for l in sudo_lines(s) if "deploy" in l and "COMMAND=" in l]
-    check("the seeded deploy line is there", bool(seeded), "missing")
+    seeded = [l for l in sudo_lines(s) if " deploy : " in l
+              and "COMMAND=" in l]
     R("sudo true", s)
     live = [l for l in sudo_lines(s) if "COMMAND=" in l][-1]
-    if not seeded:
-        return
+
     def fields(l):
         """The field names, in order, after the syslog tag."""
         tail = l.split(": ", 1)[1] if ": " in l else l
-        # Drop the "user :" prefix on the first field; the names are what
-        # is being compared, not who ran it.
         parts = [p.split("=")[0].strip() for p in tail.split(" ; ")]
         if parts and " : " in parts[0]:
             parts[0] = parts[0].split(" : ", 1)[1]
         return parts
-    check("the live line has the seeded line's fields",
-          fields(live) == fields(seeded[0]),
-          "%s vs %s" % (fields(live), fields(seeded[0])))
-    # ...including the pid syslog puts after the tag, which the seeded
-    # example did not have.
-    for label, l in (("seeded", seeded[0]), ("live", live)):
-        check("the %s line carries a pid" % label,
-              re.search(r" sudo\[\d+\]: ", l), l[:60])
+    for l in seeded:
+        check("an admin's line has the live line's fields",
+              fields(live) == fields(l), "%s vs %s" % (fields(live),
+                                                      fields(l)))
+    spans = [(t, t + d) for u, _tty, _h, t, d in fs.admin_sessions()
+             if u == "deploy"]
+    for l in seeded:
+        ts = fs.rsyslog_epoch(l.split(" ", 1)[0])
+        check("deploy's sudo at %s is inside a deploy login" % l[:19],
+              any(a <= ts <= b for a, b in spans), l[:60])
+    for label, l in [("live", live)] + [("admin", x) for x in seeded[:1]]:
+        check("the %s line carries no pid in the file" % label,
+              re.search(r" sudo: ", l) is not None, l[:60])
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +304,7 @@ TESTS = [t_a_permitted_command_is_logged,
          t_the_command_recorded_is_the_command_run,
          t_a_refusal_is_reported,
          t_the_journal_shows_what_auth_log_shows,
-         t_the_seeded_example_and_a_live_one_look_alike,
+         t_the_admins_sudo_and_a_live_one_look_alike,
          t_sudoers_d_has_the_readme,
          t_sudo_l_matches_the_sudoers_file]
 

@@ -79,16 +79,21 @@ def R(cmd, s=None):
 # ---------------------------------------------------------------------------
 def t_the_status_file_lists_what_dpkg_lists():
     stanzas = int(R("grep -c '^Package:' /var/lib/dpkg/status")[0].strip())
-    ii = int(R("dpkg -l | grep -c '^ii'")[0].strip())
+    # ...installed ones and the rc kernels the upgrades retired, whose
+    # stanzas dpkg keeps (refdiff 96).
+    ii = int(R("dpkg -l | grep -c '^\\(ii\\|rc\\)'")[0].strip())
     check("status has a stanza per installed package", stanzas == ii,
           "%d stanzas, %d installed" % (stanzas, ii))
     check("and there are plausibly many of them", ii > 90, str(ii))
-    for cmd, count in (("dpkg-query -W | wc -l", None),
-                       ("dpkg --get-selections | wc -l", None),
-                       ("apt list --installed | grep -c installed", None)):
+    rc = int(R("dpkg -l | grep -c '^rc'")[0].strip())
+    for cmd, want in (("dpkg-query -W | wc -l", ii),
+                      ("dpkg --get-selections | wc -l", ii),
+                      # apt lists only what is installed; an rc package is
+                      # [residual-config], not installed.
+                      ("apt list --installed | grep -c installed", ii - rc)):
         got = int(R(cmd)[0].strip())
-        check("%s agrees" % cmd.split("|")[0].strip(), got == ii,
-              "%d vs %d" % (got, ii))
+        check("%s agrees" % cmd.split("|")[0].strip(), got == want,
+              "%d vs %d" % (got, want))
 
 
 def t_a_package_reads_the_same_from_all_of_them():
@@ -144,7 +149,7 @@ def t_installing_and_removing_move_the_file_too():
     before = int(R("grep -c '^Package:' /var/lib/dpkg/status", s)[0].strip())
     R("apt-get install -y nmap", s)
     after = int(R("grep -c '^Package:' /var/lib/dpkg/status", s)[0].strip())
-    ii = int(R("dpkg -l | grep -c '^ii'", s)[0].strip())
+    ii = int(R("dpkg -l | grep -c '^\\(ii\\|rc\\)'", s)[0].strip())
     # apt pulls dependencies in, so the count moves by more than one --
     # what matters is that the file and dpkg -l move by the *same* amount.
     check("installing adds stanzas", after > before,
@@ -158,7 +163,7 @@ def t_installing_and_removing_move_the_file_too():
     check("removing takes it away again", gone == after - 1,
           "%d vs %d" % (gone, after - 1))
     check("and the two still agree",
-          gone == int(R("dpkg -l | grep -c '^ii'", s)[0].strip()),
+          gone == int(R("dpkg -l | grep -c '^\\(ii\\|rc\\)'", s)[0].strip()),
           "%d" % gone)
     check("nmap is out of the file",
           "Package: nmap\n" not in R("cat /var/lib/dpkg/status", s)[0],
@@ -170,13 +175,14 @@ def t_installing_and_removing_move_the_file_too():
 # ---------------------------------------------------------------------------
 GUEST_DPKG_DIR = {"alternatives", "arch-native", "available", "cmethopt",
                   "diversions", "diversions-old", "info", "lock",
-                  "lock-frontend", "parts", "statoverride", "status",
-                  "status-old", "triggers", "updates"}
+                  "lock-frontend", "parts", "statoverride",
+                  "statoverride-old", "status", "status-old", "triggers",
+                  "updates"}
 
 
 def t_the_admin_directory_is_the_guests():
     have = set(R("ls /var/lib/dpkg/")[0].split())
-    check("/var/lib/dpkg has the guest's fifteen entries",
+    check("/var/lib/dpkg has the guest's sixteen entries",
           have == GUEST_DPKG_DIR, str(sorted(GUEST_DPKG_DIR ^ have)))
     for d in ("info", "alternatives", "triggers", "updates", "parts"):
         check("%s is a directory" % d,
@@ -184,11 +190,25 @@ def t_the_admin_directory_is_the_guests():
     check("arch-native says what dpkg -l's column says",
           R("cat /var/lib/dpkg/arch-native")[0].strip() == "amd64",
           R("cat /var/lib/dpkg/arch-native")[0].strip())
-    # info/ holds a .list per package, which is where dpkg -L reads.
+    # info/ holds a .list per package, which is where dpkg -L reads, and a
+    # .md5sums beside it, which is what dpkg -V verifies against. This
+    # asserted that EVERY entry ended in .list, which no real dpkg
+    # directory satisfies -- the guest's holds .md5sums, .conffiles,
+    # .postinst, .shlibs and more. The real invariants are that there is a
+    # .list per package and that nothing unrecognised is in there.
     lists = R("ls /var/lib/dpkg/info/")[0].split()
-    check("info/ holds .list files", lists and all(l.endswith(".list")
-                                                   for l in lists),
+    check("info/ holds .list files",
+          bool(lists) and any(l.endswith(".list") for l in lists),
           str(lists[:3]))
+    _unknown = sorted({l.rsplit(".", 1)[-1] for l in lists}
+                      - {"list", "md5sums", "conffiles", "postinst", "prerm",
+                         "postrm", "preinst", "triggers", "shlibs",
+                         "symbols", "config", "templates", "format"})
+    check("info/ holds only kinds dpkg writes", not _unknown, str(_unknown))
+    _pkgs = {l[:-5] for l in lists if l.endswith(".list")}
+    _md5 = {l[:-8] for l in lists if l.endswith(".md5sums")}
+    check("every .md5sums has a .list beside it", not (_md5 - _pkgs),
+          str(sorted(_md5 - _pkgs)[:3]))
     for pkg in ("coreutils", "nginx"):
         p = "/var/lib/dpkg/info/%s.list" % pkg
         if R("test -f %s" % p)[2] != 0:
@@ -415,7 +435,16 @@ def t_the_stub_set_and_the_installed_set_are_disjoint():
     both = sorted(inst & fs.Shell.UN_PACKAGES)
     check("no name is both installed and referenced", not both,
           "%d overlap: %r" % (len(both), both[:6]))
-    check("the stub set is the guest's size", len(fs.Shell.UN_PACKAGES) == 509,
+    # The guest's 514 referenced names, less the five installed from the
+    # start and the two the F265 closure installs (perl, libgcrypt20).
+    # The kernel names are this box's own: the guest's 101/105/107
+    # -unsigned and its linux-latest-modules out, an -unsigned per kernel
+    # dpkg knows here and the metapackage's latest-modules in. tmux is
+    # referenced on the guest and installed here by the admin's second apt
+    # run (gitinstdata), so it is out too.
+    _kn = len(fs.kernel_story()["installed"]) + len(fs.kernel_story()["rc"])
+    check("the stub set is the guest's size",
+          len(fs.Shell.UN_PACKAGES) == 507 - 4 + _kn + 1 - 1,
           "got %d" % len(fs.Shell.UN_PACKAGES))
 
 
@@ -431,15 +460,16 @@ def t_apt_cache_knows_the_names_dpkg_knows():
     check("...and reports it not installed",
           "Installed: (none)" in out, out[:70])
     check("...with the version Debian 13 actually ships",
-          "Candidate: 1:1.37.0-6+b8" in out, out[:90])
+          # trixie rebuilt it as +b9 (VM 940 apt lists, refdiff 60)
+          "Candidate: 1:1.37.0-6+b9" in out, out[:90])
     check("...and a version table naming our own mirror",
-          "500 http://deb.debian.org/debian trixie/main amd64 Packages"
-          in out, out[:160])
+          "500 mirror+file:/etc/apt/mirrors/debian.list trixie/main amd64 "
+          "Packages" in out, out[:160])
     check("...exiting 0", rc == 0, rc)
     out, err, rc = R("apt-cache show busybox", s)
     check("show answers for it too", "Package: busybox" in out, out[:60])
     check("...with the same version policy gave",
-          "Version: 1:1.37.0-6+b8" in out, out[:90])
+          "Version: 1:1.37.0-6+b9" in out, out[:90])
 
 
 def t_a_referenced_name_with_no_candidate_still_answers():
@@ -503,11 +533,11 @@ def t_installing_a_referenced_package_stops_it_being_referenced():
     R("apt-get install -y busybox", s)
     row = R("dpkg -l busybox", s)[0].strip().splitlines()[-1]
     check("dpkg calls it installed afterwards", row.startswith("ii"), row[:70])
-    check("...with the version it installed", "1:1.37.0-6+b8" in row, row[:80])
+    check("...with the version it installed", "1:1.37.0-6+b9" in row, row[:80])
     check("the binary is really there",
           R("which busybox", s)[0].strip(), "/usr/bin/busybox")
     check("...and policy agrees it is installed",
-          "Installed: 1:1.37.0-6+b8" in R("apt-cache policy busybox", s)[0],
+          "Installed: 1:1.37.0-6+b9" in R("apt-cache policy busybox", s)[0],
           R("apt-cache policy busybox", s)[0][:70])
     # A sibling that was never installed is still reported un, so the fix
     # is precedence and not a blanket suppression.

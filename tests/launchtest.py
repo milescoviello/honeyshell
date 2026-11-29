@@ -58,7 +58,13 @@ def launch(s, body="#!/bin/sh\nsleep 999\n", path="/root/miner",
 def main():
     # -- the listing ------------------------------------------------------
     v, s = sh()
+    import time
+    t0 = time.time()
     pid = launch(s)
+    # The script sleeps 999; backgrounded, the launch is instant. It held
+    # the session for the whole (capped) sleep, because the child shell
+    # running the script did not know it had been backgrounded.
+    check("a background launch returns at once", time.time() - t0 < 3, True)
     check("the process exists", pid.isdigit(), True)
     row = s.run("ps aux | grep '[m]iner'").strip()
     check("ps shows the interpreter and the script",

@@ -109,23 +109,23 @@ def main():
     # Freezing the store outright breaks this: the message goes into
     # journald first on a real box, and rsyslog copies it out.
     s = sh()
-    s.run("rmmod evdev")
+    s.run("rmmod button")
     check("dmesg has the new kernel message",
-          "evdev" in s.run("dmesg | tail -1"), True)
-    check("kern.log has it", "evdev" in s.run("tail -1 /var/log/kern.log"),
+          "button" in s.run("dmesg | tail -1"), True)
+    check("kern.log has it", "button" in s.run("tail -1 /var/log/kern.log"),
           True)
     check("syslog has it",
-          s.run("grep -c evdev /var/log/syslog").strip(), "1")
+          s.run("grep -c button /var/log/syslog").strip(), "1")
     check("and so does the journal",
-          "evdev" in s.run("journalctl -k --no-pager | tail -1"), True)
+          "button" in s.run("journalctl -k --no-pager | tail -1"), True)
 
     # ...even after the text copy has been wiped, which is the case that
     # matters: the event is in journald whether or not rsyslog kept it.
     s = sh()
-    s.run("rmmod evdev")
+    s.run("rmmod button")
     s.run("> /var/log/syslog; > /var/log/kern.log")
     check("the journal keeps an event whose text copy was destroyed",
-          "evdev" in s.run("journalctl -k --no-pager | tail -1"), True)
+          "button" in s.run("journalctl -k --no-pager | tail -1"), True)
 
     # -- an event in the same second as the login still lands ---------------
     # Merging by "newer than the newest entry" silently dropped anything

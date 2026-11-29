@@ -131,7 +131,9 @@ check("...and it is the packaged one",
       "a 3.4 without a date is a 2009 release")
 
 # ------------------------------------------------------- mawk's banner
-awkv = r("awk --version 2>&1")
+# By name: /usr/bin/awk is gawk on this box (mariadb-server depends on it,
+# refdiff batch 35), so mawk's own banner is mawk's -W version.
+awkv = r("mawk -W version 2>&1")
 check("awk's banner carries the release date",
       line0(awkv), "mawk %s %s" % tuple(upstream("mawk").rsplit(".", 1)),
       "dpkg's 1.3.4.20250131 is mawk's '1.3.4 20250131'; rsplit threw the "
@@ -149,12 +151,12 @@ for want in ("Copyright 2008-2024,2025, Thomas E. Dickey",
     check("awk banner has %r" % want[:34], want in awkv.splitlines(), True)
 
 # --------------------------- and every spelling of it says the same thing
-check("mawk --version equals awk --version",
+check("mawk --version equals mawk -W version",
       r("mawk --version 2>&1"), awkv,
       "/usr/bin/awk is a symlink to /usr/bin/mawk, so the two names print "
       "the same banner; this one was silent")
 check("awk -W version equals awk --version",
-      r("awk -W version 2>&1"), awkv,
+      r("awk -W version 2>&1"), r("awk --version 2>&1"),
       "mawk's own spelling; the option loop ate it as 'skip the next word'")
 check("-W version exits 0", r("awk -W version >/dev/null 2>&1; echo $?"), "0")
 
@@ -226,6 +228,9 @@ for b in ul_bins:
     elif b == "mkswap":
         want = ("%s from util-linux %s (features: extends-check, nocow,"
                 " fallocate, blkid-check, uuid, selinux)" % (b, ULV))
+    elif b in fakeshell.closurehelp.VERSION:
+        # Measured on VM 940 (batch 35), features list included.
+        want = fakeshell.closurehelp.VERSION[b][0].split("\n")[0]
     else:
         want = "%s from util-linux %s" % (b, ULV)
     if got != want:
@@ -261,7 +266,8 @@ check("every procps binary prints its banner", proc_bad, [],
       "'<name> from procps-ng <version>'")
 check("kill is the builtin, not procps'",
       line0(r("kill --version 2>&1")),
-      "bash: kill: -version: invalid signal specification",
+      # interactive login shell: argv0 "-bash" (VM 940, measured)
+      "-bash: kill: -version: invalid signal specification",
       "the builtin shadows /usr/bin/kill, so this errors on the signal name")
 check("pidof prints nothing", r("pidof --version 2>&1"), "",
       "pidof is sysvinit-utils' on trixie and has no banner")
@@ -351,9 +357,10 @@ check("...with two spaces before the paren",
 # uses two, which is why this is not simply the package version.
 check("libmount is the three-component version",
       "(libmount %s:" % _ULLIB in r("mount --version"), True)
-check("...and that is not the util-linux version itself",
-      _ULLIB != _UL, True,
-      "if these ever match, the check above stops proving anything")
+# 2.41.5 has three components already, so the two agree there (VM 940:
+# "mount from util-linux 2.41.5 (libmount 2.41.5: ...").
+check("...and it has three components", _ULLIB.count("."), 2,
+      "libmount versions itself in three components")
 check("umount agrees with mount",
       r("umount --version").split(" ", 1)[1],
       r("mount --version").split(" ", 1)[1])

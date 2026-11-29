@@ -207,8 +207,11 @@ check("the total is the thread count", total,
 check("the last pid is not below the highest live one",
       int(la[4]) >= max(alive) if len(la) > 4 and la[4].isdigit() else False,
       True)
-check("the shell that is looking is the one running",
-      out(U, "ps -p $$ -o stat=").strip().startswith("R"), True)
+# The one running task is whatever is looking -- the ps itself, as on the
+# guest (`-bash Ss`, `ps aux R+`); the shell waits on it.
+check("the one that is looking is the one running",
+      [l.split()[1] for l in out(U, "ps -eo stat=,comm=").splitlines()
+       if l.split() and l.split()[0].startswith("R")], ["ps"])
 
 print("%d checks, %d failed" % (len(CHECKS), len(FAILS)))
 for f in FAILS:

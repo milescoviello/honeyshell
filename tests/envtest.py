@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""The environment, from four directions.
 
 Fifty-eighth coherence sweep. Reading /proc/<pid>/environ is how you look
@@ -32,11 +37,6 @@ Two others did not.
 
 Run from `honeypot/`, or on the guest.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 
 import os
 import sys
@@ -121,8 +121,11 @@ def t_set_still_has_them():
     """They must exist as shell variables -- just not exported."""
     s = shell()
     body = out(s, "set")
-    for v in ("BASH_VERSION", "EUID", "UID", "HOSTTYPE", "OSTYPE", "PS1"):
+    # PS4, not PS1: a non-interactive bash sets no prompt, and trixie's
+    # `bash -c set` lists PS4='+ ' alone of the four.
+    for v in ("BASH_VERSION", "EUID", "UID", "HOSTTYPE", "OSTYPE", "PS4"):
         check("set has %s" % v, ("%s=" % v) in body, "")
+    check("...and no PS1 in a -c shell", "\nPS1=" not in "\n" + body)
     check("BASH_VERSION still readable",
           out(s, "echo $BASH_VERSION").startswith("5."),
           out(s, "echo $BASH_VERSION"))

@@ -185,9 +185,13 @@ def t_bundle_pem_files_and_conf_all_count_the_same():
     if len(set(vals.values())) != 1:
         for k, v in vals.items():
             print("      %-14s %s" % (k, v))
+    # An idle store adds nothing; --fresh remakes all of it (batch 72).
     o, _ = run(s, "update-ca-certificates")
+    check("update-ca-certificates on an idle store adds nothing",
+          "\n0 added, 0 removed; done.\n" in o, o[:80])
+    o, _ = run(s, "update-ca-certificates --fresh 2>/dev/null")
     m = re.search(r"(\d+) added, 0 removed", o)
-    check("update-ca-certificates reports a count", m, o[:80])
+    check("--fresh reports a count", m, o[:80])
     if m:
         eq("and it is the same count", m.group(1), n_pem.strip())
 
@@ -218,8 +222,10 @@ def t_x509_subject_matches_the_filename_and_the_hash_link():
         eq("x509 -subject rc for %s" % base, rc, 0)
         check("subject names the CA the filename does (%s)" % base,
               base.replace("_", " ") in subj, subj.strip()[:90])
-        check("subject is ordered C, O, CN like a real root (%s)" % base,
-              re.match(r"subject=C = \S+, O = .*, CN = ", subj),
+        # The certificate's own RDN order, OpenSSL 3's default form: no
+        # spaces round "=" (ACCVRAIZ1 is CN first, ISRG C first).
+        check("subject in OpenSSL 3's form (%s)" % base,
+              re.match(r"subject=[A-Za-z]+=\S", subj) and " = " not in subj,
               subj.strip()[:90])
         h, rc = run(s, "openssl x509 -noout -subject_hash -in %s" % path)
         eq("subject_hash rc for %s" % base, rc, 0)
@@ -238,24 +244,47 @@ def t_x509_subject_matches_the_filename_and_the_hash_link():
     check("notAfter present", "notAfter=" in o, o[:60])
     o, rc = run(s, "openssl x509 -noout -subject -in /etc/hostname")
     eq("a non-certificate is rejected", rc, 1)
-    check("with openssl's wording", "unable to load certificate" in o, o[:80])
+    check("with openssl's wording",
+          o.startswith("Could not find certificate from /etc/hostname\n")
+          and ":error:1E08010C:DECODER routines:" in o, o[:80])
+    o, rc = run(s, "openssl x509 -noout -subject -in "
+                   "/etc/ssl/certs/ISRG_Root_X1.pem")
+    eq("ISRG Root X1 as OpenSSL 3.5.9 names it (batch 69)", o,
+       "subject=C=US, O=Internet Security Research Group, CN=ISRG Root X1\n")
+    o, rc = run(s, "openssl x509 -noout -serial -fingerprint -hash -in "
+                   "/etc/ssl/certs/ISRG_Root_X1.pem")
+    eq("its serial, fingerprint and hash", o,
+       "serial=8210CFB0D240E3594463E0BB63828B00\n"
+       "SHA1 Fingerprint=CA:BD:2A:79:A1:07:6A:31:F2:1D:25:36:35:CB:03:9D:"
+       "43:29:A5:E8\n4042bcee\n")
+    o, _ = run(s, "md5sum < /etc/ssl/certs/ca-certificates.crt")
+    eq("the bundle is the guest's", o.split()[0],
+       "cd467bfa24c4e0e39fa942b26c2842d3")
 
 
 def t_dpkg_and_the_filesystem_agree_about_the_ssl_packages():
     s = sh()
     for pkg in ("ca-certificates", "openssl"):
-        o, _ = run(s, "for f in $(dpkg -L %s); do test -e $f || "
-                      "echo MISSING $f; done" % pkg)
+        # A man page is listed though the excludes keep it off the disk
+        # (dpkg keeps excluded paths in the list: trixie, measured).
+        # So are ca-certificates' docs and examples (VM 940, batch 71).
+        o, _ = run(s, "for f in $(dpkg -L %s | grep -v ^/usr/share/man/ "
+                      "| grep -v ^/usr/share/doc/ca-certificates/[Re]); "
+                      "do test -e $f || echo MISSING $f; done" % pkg)
         eq("every file dpkg -L %s lists exists" % pkg, o.strip(), "")
     # /usr/sbin, not /usr/bin: that is where ca-certificates installs it and
     # where `command -v` finds it here. The old basename fallback in dpkg -S
     # answered for the wrong directory too, so this passed while asking
     # about a path that does not exist.
-    for path in ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/openssl.cnf",
+    for path in ("/etc/ssl/openssl.cnf",
                  "/usr/bin/openssl", "/usr/sbin/update-ca-certificates"):
         o, rc = run(s, "dpkg -S %s" % path)
         eq("dpkg -S knows %s" % path, rc, 0)
         check("dpkg -S names a package for %s" % path, ": " in o, o[:70])
+    # The bundle is update-ca-certificates' output, in no package's list
+    # (VM 940, batch 71: dpkg -L ca-certificates stops at /etc/ssl/certs).
+    o, rc = run(s, "dpkg -S /etc/ssl/certs/ca-certificates.crt")
+    eq("dpkg -S does not claim the bundle", rc, 1)
 
 
 def t_the_payloads_random_string_path_works_end_to_end():

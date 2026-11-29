@@ -71,32 +71,51 @@ def main():
         check("...as sshd, on its own fd", "sshd" in v6[0]
               and "fd=4" in v6[0], True)
         check("...with a bracketed peer", "[::]:*" in v6[0], True)
+    # Three v6 sockets now, not one: sshd's [::]:22 and the two Go
+    # exporters, which are single dual-stack sockets in the v6 table
+    # alone. Counts rather than a literal 1, because the point of the
+    # block is that the readers agree with each other.
     n4 = len(rows(s.run("ss -tln -4")))
     n6 = len(rows(s.run("ss -tln -6")))
-    check("-4 and -6 partition the table", (n4, n6), (6, 1))
+    # ...plus the training job's: torchrun's store on 29500 and NCCL's
+    # two listeners a rank (fakeshell.workload_sockets), all v4.
+    WL_LIS, WL_EST = F.workload_sockets()
+    check("-4 and -6 partition the table", (n4, n6), (4 + len(WL_LIS), 3))
     check("-f inet6 is the same as -6",
-          len(rows(s.run("ss -tln -f inet6"))), 1)
+          len(rows(s.run("ss -tln -f inet6"))), n6)
     check("-f inet is the same as -4",
-          len(rows(s.run("ss -tln -f inet"))), 6)
-    check("...and unfiltered is both", len(rows(s.run("ss -tln"))), 7)
+          len(rows(s.run("ss -tln -f inet"))), n4)
+    check("...and unfiltered is both", len(rows(s.run("ss -tln"))), n4 + n6)
 
     # The five readers have to agree on the count, which is the whole point.
     tcp6_rows = [l for l in s.run("cat /proc/net/tcp6").split("\n")[1:]
                  if l.split()]
-    check("/proc/net/tcp6 has the same one", len(tcp6_rows), 1)
+    check("/proc/net/tcp6 has the same ones", len(tcp6_rows), n6)
     summary = [l for l in s.run("ss -s").split("\n") if l.startswith("TCP\t")]
-    check("ss -s counts one IPv6 TCP",
-          summary and summary[0].split()[-1], "1")
-    check("netstat labels it tcp6",
+    check("ss -s counts the same IPv6 TCP sockets",
+          summary and summary[0].split()[-1], str(n6))
+    check("netstat labels them tcp6",
           len([l for l in s.run("netstat -tln").split("\n")
-               if l.startswith("tcp6")]), 1)
-    # Bracketed, not ":::22" -- net-tools 2.10's binary carries the literal
-    # "[::]" and no ":::" at all.
-    check("netstat brackets the address too",
-          any("[::]:22" in l for l in s.run("netstat -tln").split("\n")), True)
-    check("nothing prints the old ::: form",
-          ":::22" in s.run("netstat -tln") or ":::22" in s.run("ss -tln"),
-          False)
+               if l.startswith("tcp6")]), n6)
+    # net-tools has BOTH spellings and the flag decides. This asserted
+    # the bracketed one on `netstat -tln`, which is the numeric form, on
+    # the reasoning that 2.10's binary carries the literal "[::]" and no
+    # ":::" -- true of its strings and false of its behaviour, because
+    # ":::22" is formatted by getnameinfo rather than stored. Measured
+    # with a real sshd bound to both families:
+    #
+    #   netstat -ltn   tcp6  :::22      :::*
+    #   netstat -lt    tcp6  [::]:22    [::]:*
+    check("numeric netstat writes the address as :::22",
+          any(":::22" in l for l in s.run("netstat -tln").split("\n")), True)
+    check("...and its peer as :::*",
+          any(":::*" in l for l in s.run("netstat -tln").split("\n")), True)
+    check("resolving netstat brackets it instead",
+          any("[::]:22" in l for l in s.run("netstat -tl").split("\n")), True)
+    check("ss brackets it either way",
+          any("[::]:22" in l for l in s.run("ss -tln").split("\n")), True)
+    check("...and ss never writes the ::: form",
+          ":::22" in s.run("ss -tln"), False)
 
     # /proc/net listed three socket files while six more were readable --
     # `cat /proc/net/tcp6` worked and `ls /proc/net` denied it existed.
@@ -109,19 +128,25 @@ def main():
 
     # -- -e: uid, inode, cookie, cgroup ---------------------------------------
     line = [l for l in rows(s.run("ss -tlnpe")) if ":22 " in l][0]
-    for field in ("uid:", "ino:", "sk:", "cgroup:"):
+    for field in ("ino:", "sk:", "cgroup:"):
         check("ss -e has %s" % field, field in line, True)
     check("...and the <-> terminator", line.rstrip().endswith("<->"), True)
-    check("the cgroup is the unit's",
-          re.search(r"cgroup:(\S+)", line).group(1),
+    _cg = re.search(r"cgroup:(\S+)", line)
+    check("the cgroup is the unit's", _cg and _cg.group(1),
           "/system.slice/ssh.service")
-    check("the uid is the one ps gives the process",
-          re.search(r"uid:(\d+)", line).group(1), "0")
+    # NOT uid:0. iproute2 prints the uid field under `if (s->uid)`, so a
+    # root-owned socket has no uid at all -- measured in debian:trixie,
+    # iproute2 6.15.0: `users:(("python3",pid=4287,fd=3)) ino:215365548
+    # sk:11091 cgroup:/ <->` for a socket owned by root. This suite had
+    # frozen the uid:0 this box used to print on every row.
+    check("a root-owned socket has no uid field at all",
+          "uid:" in line, False)
     # A daemon that does not run as root says so.
     dns = [l for l in rows(s.run("ss -ulnpe")) if "systemd-resolve" in l]
     if dns:
+        _u = re.search(r"uid:(\d+)", dns[0])
         check("a non-root listener has its own uid",
-              re.search(r"uid:(\d+)", dns[0]).group(1) != "0", True)
+              bool(_u) and _u.group(1) != "0", True, dns[0])
     check("without -e the columns are absent",
           "ino:" in s.run("ss -tlnp"), False)
 
@@ -137,7 +162,9 @@ def main():
     # ...and the same again for a connected socket, which uses the other
     # inode function.
     est = [l for l in rows(s.run("ss -tne")) if "ESTAB" in l]
-    check("the established socket is listed", len(est), 1)
+    NEST = 1 + len(WL_EST)
+    check("the established sockets are listed: ours and the job's",
+          len(est), NEST)
     eino = re.search(r"ino:(\d+)", est[0]).group(1)
     check("its inode differs from the listener's", eino == ino, False)
     check("and /proc/net/tcp has that one as well",
@@ -154,7 +181,7 @@ def main():
 
     out = s.run("ss -tnm")
     mem = [l for l in out.splitlines() if l.startswith("\t")]
-    check("ss -m adds one indented line per socket", len(mem), 1)
+    check("ss -m adds one indented line per socket", len(mem), NEST)
     check("...in skmem form",
           bool(re.match(r"^\t skmem:\(r\d+,rb\d+,t\d+,tb\d+,f\d+,w\d+,"
                         r"o\d+,bl\d+,d\d+\)$", mem[0])), True)
@@ -164,7 +191,7 @@ def main():
 
     out = s.run("ss -tni")
     info = [l for l in out.splitlines() if l.startswith("\t")]
-    check("ss -i adds a tcp_info line", len(info), 1)
+    check("ss -i adds a tcp_info line per socket", len(info), NEST)
     check("...naming the congestion control",
           info[0].strip().startswith("cubic "), True)
     for field in ("rto:", "rtt:", "mss:", "cwnd:", "bytes_sent:",
@@ -172,7 +199,7 @@ def main():
         check("tcp_info has %s" % field, field in info[0], True)
     check("the two detail flags compose",
           len([l for l in s.run("ss -tnmi").splitlines()
-               if l.startswith("\t")]), 2)
+               if l.startswith("\t")]), 2 * NEST)
 
     # -- filters filter ---------------------------------------------------------
     only22 = rows(s.run("ss -tlnp '( sport = :22 )'"))

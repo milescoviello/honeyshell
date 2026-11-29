@@ -301,11 +301,15 @@ def t_proc_and_ps_agree_on_age():
     # uptime once and then spending seconds in subprocess calls makes the
     # baseline stale and every late comparison looks two seconds off. That
     # is a measurement artifact, and it cost a false failure here first.
+    # The shell pass alone is ~500 ps calls and 1.7 s, which a loaded gate
+    # stretched past two -- 130 late rows off -- so uptime is read beside
+    # each ps rather than once before all of them.
     s = sh()
     out = s.run(
-        '''up=$(cut -d. -f1 /proc/uptime); bad=0; n=0
+        '''bad=0; n=0
 for d in /proc/[0-9]*; do p=${d#/proc/}
   st=$(awk '{print $22}' $d/stat 2>/dev/null); [ -z "$st" ] && continue
+  up=$(cut -d. -f1 /proc/uptime)
   et=$(ps -o etimes= -p $p 2>/dev/null | tr -d " "); [ -z "$et" ] && continue
   n=$((n+1)); c=$((up - st/100)); df=$((c - et)); a=${df#-}
   [ "$a" -gt 1 ] && bad=$((bad+1))

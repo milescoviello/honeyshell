@@ -78,9 +78,11 @@ def run(s, cmd):
 def t_profile_d_holds_the_guests_three():
     s = sh()
     listing = sorted(run(s, "ls /etc/profile.d").split())
-    eq("three entries, as the guest has", listing,
+    # ...and gawk's two, since the F265 closure installs gawk: VM 940's
+    # /etc/profile.d holds these five (refdiff batch 31).
+    eq("five entries, as trixie with gawk has", listing,
        ["70-systemd-shell-extra.sh", "Z99-cloud-locale-test.sh",
-        "bash_completion.sh"])
+        "bash_completion.sh", "gawk.csh", "gawk.sh"])
 
 
 def t_the_symlink_resolves():

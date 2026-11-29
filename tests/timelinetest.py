@@ -157,14 +157,16 @@ def main():
     # ---- nothing moves because we looked later ---------------------------
     # The lookahead must not step over the daily logrotate. Rotation *does*
     # legitimately change the oldest line in a log, so a window that
-    # contains 06:25 measures the rotation rather than drift -- and this
+    # contains the rotation measures the rotation rather than drift -- and this
     # suite therefore failed for the six hours before it every day, which
     # is exactly the window nobody runs a gate in. Found at 00:25, when
     # +6h landed on 06:25 to the minute.
     if have_anchors:
         _now = time.localtime()
         _secs = _now.tm_hour * 3600 + _now.tm_min * 60 + _now.tm_sec
-        _rot = fs.CRON_DAILY_HM[0] * 3600 + fs.CRON_DAILY_HM[1] * 60
+        # Rotation follows logrotate.timer now, not cron.daily.
+        _lr = time.localtime(fs.LOGROTATE_ANCHOR)
+        _rot = _lr.tm_hour * 3600 + _lr.tm_min * 60 + _lr.tm_sec
         _until = (_rot - _secs) % 86400
         # Stop a minute short of it; if we are already inside that minute,
         # a short hop is still a real test of "later changes nothing".
@@ -232,12 +234,20 @@ def main():
     eq("the crontab minute is the module's constant",
        crontab.split()[0], str(minute))
     for path in ("/var/log/auth.log", "/var/log/syslog"):
-        mins = {l.split()[2].split(":")[1]
+        # rsyslog's RFC 3339 stamp: the minute is characters 14-15.
+        mins = {l[14:16]
                 for l in sh.run("grep -h 'CRON\\[' %s" % path).splitlines()
-                if len(l.split()) > 2 and ":" in l.split()[2]}
-        check("%s runs cron only at :%02d" % (path, minute),
-              mins in ({"%02d" % minute}, set()),
-              "minutes seen: %s" % sorted(mins)[:6])
+                if l[:4].isdigit() and l[13:14] == ":"}
+        # Every minute a job is due at: /etc/crontab's and /etc/cron.d's
+        # (php's sessionclean at :09 and :39, e2scrub's at 03:10/03:30, the
+        # daily, weekly and monthly runs), and no other.
+        due = {"%02d" % m for row in fs.CRON_JOBS for m in row[0]}
+        # ...and mlops's crontab: the shard builder at :05.
+        import workload
+        due.add("%02d" % int(workload.CRONTAB_LINE.split()[0]))
+        check("%s runs cron only when a crontab says so" % path,
+              mins <= due and "%02d" % minute in due,
+              "minutes seen: %s" % sorted(mins)[:8])
 
     # ---- the rotation chain is contiguous and in order -------------------
     def span(path):
@@ -249,6 +259,8 @@ def main():
     def stamp(line):
         if not line:
             return None
+        if line[:4].isdigit():
+            return fs.rsyslog_epoch(line.split(" ", 1)[0])
         try:
             t = time.strptime(" ".join(line.split()[:3]), "%b %d %H:%M:%S")
         except ValueError:

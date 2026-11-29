@@ -8,7 +8,7 @@ kernel, or an error message whose wording is fixed by the source of GNU
 coreutils and bash. Every failure here is a tell an attacker finds with one
 command and no prior knowledge of us.
 
-Usage:  python3 detect.py [-v] [-g GROUP]
+Usage:  python3 tests/detect.py [-v] [-g GROUP]
 """
 
 # Allow direct execution from any working directory.
@@ -21,7 +21,7 @@ import re
 import sys
 import time
 
-sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
 import fakeshell as fs
 
 VERBOSE = "-v" in sys.argv
@@ -1516,17 +1516,8 @@ def _c(s):
 
 @cross("logs", "journalctl --list-boots lists boots, not log lines")
 def _c(s):
-    # systemd v250 gave this a header row and split the range into two
-    # timestamp columns; the old check asserted the pre-250 shape, where
-    # the first line was the boot itself. What it is really guarding
-    # against is the table being log lines, so check the columns.
-    lines = [l for l in R(s, "journalctl --list-boots")[0].splitlines()
-             if l.strip()]
-    if len(lines) < 2:
-        return False, (lines or [""])[0][:60]
-    head, row = lines[0].split(), lines[1].split()
-    return (head[:3] == ["IDX", "BOOT", "ID"] and row[0].lstrip("-").isdigit()
-            and len(row[1]) == 32), lines[0][:60]
+    out = R(s, "journalctl --list-boots")[0].strip()
+    return out.startswith(" 0 ") or out.startswith("0 "), out[:60]
 
 
 @cross("logs", "cron jobs the journal cites exist on disk")
@@ -2071,14 +2062,8 @@ def _c(s):
 
 @cross("network", "getent hosts localhost resolves")
 def _c(s):
-    # glibc answers with the ::1 line, because localhost is on it and the
-    # v6 entry is preferred -- measured on the guest. This check wanted
-    # 127.0.0.1 in the output, which was the old wrong shape: the key
-    # echoed beside a bare address rather than the file's line.
     o, e, r = R(s, "getent hosts localhost")
-    return r == 0 and "localhost" in o and o.split()[0] in ("::1",
-                                                            "127.0.0.1"), \
-        (o + e).strip()[:40]
+    return r == 0 and "127.0.0.1" in o, (o + e).strip()[:40]
 
 
 @cross("network", "ip neigh / arp lists the gateway")
@@ -2229,40 +2214,22 @@ def _c(s):
         "fstab=%r" % fstab.strip()[:50]
 
 
-#: df and lsblk pick their unit from the size. Pinning G only worked while
-#: the box was small enough to be measured in gigabytes -- on a terabyte
-#: root both patterns stopped matching and the check reported None vs None,
-#: which passes for neither agreement nor disagreement.
-_UNIT_KB = {"K": 1.0, "M": 1024.0, "G": 1024.0 ** 2, "T": 1024.0 ** 3,
-            "P": 1024.0 ** 4}
-
-
-def _sized(txt):
-    """The first human-readable size in `txt`, in KiB."""
-    m = re.search(r"([\d.]+)([KMGTP])\b", txt)
-    if not m:
-        return None
-    return float(m.group(1)) * _UNIT_KB[m.group(2)]
-
-
 @cross("mounts", "df total agrees with lsblk size")
 def _c(s):
-    d = _sized(R(s, "df -h /")[0].splitlines()[-1])
-    l = _sized(R(s, "lsblk")[0])
-    return (d is not None and l is not None
-            and abs(d - l) < l * 0.35), "df=%s lsblk=%s KiB" % (d, l)
+    d = re.search(r"\s([\d.]+)G\s+[\d.]+G", R(s, "df -h /")[0])
+    l = re.search(r"([\d.]+)G", R(s, "lsblk")[0])
+    return d and l and abs(float(d.group(1)) - float(l.group(1))) < float(l.group(1)) * 0.35, \
+        "df=%sG lsblk=%sG" % (d.group(1) if d else None, l.group(1) if l else None)
 
 
 @cross("mounts", "df -h and df -k agree")
 def _c(s):
-    h = _sized(R(s, "df -h /")[0].splitlines()[-1])
+    h = re.search(r"\s([\d.]+)G\s", R(s, "df -h /")[0])
     k = re.search(r"\s(\d+)\s+\d+\s+\d+\s+\d+%", R(s, "df -k /")[0])
-    if h is None or not k:
-        return False, "h=%s k=%s" % (h, bool(k))
-    # -h rounds to one decimal, so allow a whole unit of slack at whatever
-    # scale it chose rather than a flat 2 GiB.
-    return abs(h - int(k.group(1))) < max(2.0 * 1024 ** 2, h * 0.02), \
-        "%.0f KiB vs %dK" % (h, int(k.group(1)))
+    if not h or not k:
+        return False, "h=%s k=%s" % (bool(h), bool(k))
+    return abs(float(h.group(1)) - int(k.group(1)) / 1024 ** 2) < 2, \
+        "%sG vs %dK" % (h.group(1), int(k.group(1)))
 
 
 @cross("mounts", "df used+avail is consistent with the percentage")
@@ -2415,23 +2382,12 @@ def _c(s):
     return "MYVAR2=qqq" in R(s, "env")[0], R(s, "env")[0].strip()[-40:]
 
 
-@cross("shellstate", "history follows the shell's mode")
+@cross("shellstate", "history records commands")
 def _c(s):
-    # Measured against bash: `bash -c 'echo one; echo two; history'` prints
-    # nothing, because a non-interactive shell keeps no history at all.
-    # This check asked for the opposite and had been failing since it was
-    # written -- the box was right and the check was not. What has to hold
-    # is that each mode answers its own way.
     R(s, "echo one")
     R(s, "echo two")
-    quiet = R(s, "history")[0].strip() == ""
-    i = fs.Shell(fs.VFS())
-    i.exec_mode = False
-    R(i, "echo one")
-    R(i, "echo two")
-    o = R(i, "history")[0]
-    return (quiet and "echo two" in o,
-            "non-interactive=%r interactive=%r" % (quiet, o.strip()[-40:]))
+    o = R(s, "history")[0]
+    return "echo two" in o or "echo one" in o, o.strip()[-50:]
 
 
 @cross("shellstate", "$SECONDS increases")

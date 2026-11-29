@@ -239,21 +239,26 @@ def t_the_cache_is_per_session():
 
 # -- and the identity that must never be told it can sudo ----------------
 
-def t_a_non_sudoer_is_refused_before_the_password_question():
+def t_a_non_sudoer_is_asked_for_the_password_first():
+    """sudo authenticates the caller before it reads sudoers. This suite
+    used to say the opposite; measured on trixie's 1.9.16p2 (2026-11-23) as
+    www-data (shadow `*`) and as a fresh account (`!`), both identically."""
     s = sh("www-data")
-    for cmd in ("echo 'deploy123' | sudo -S id -u", "sudo -n id -u",
-                "sudo id -u"):
+    term = ("sudo: a terminal is required to read the password; either use "
+            "the -S option to read from standard input or configure an "
+            "askpass helper\nsudo: a password is required")
+    for cmd, want in (
+            ("echo 'deploy123' | sudo -S id -u",
+             "[sudo] password for www-data: Sorry, try again.\n"
+             "[sudo] password for www-data: \nsudo: no password was "
+             "provided\nsudo: 1 incorrect password attempt"),
+            ("sudo -n id -u", "sudo: a password is required"),
+            ("sudo id -u", term)):
         rc, out, err = run(s, cmd)
         check("www-data: %s refused" % cmd, rc == 1, "rc=%s" % rc)
-        check("www-data: %s is not asked for a password" % cmd,
-              "password is required" not in err and "Sorry, try again" not in err,
-              err.strip()[:60])
-        eq("www-data: %s wording" % cmd, err.strip(),
-           "www-data is not in the sudoers file.  This incident will be "
-           "reported.")
+        eq("www-data: %s wording" % cmd, err.strip(), want)
     rc, _, err = run(s, "sudo -l")
-    eq("www-data: sudo -l wording", (rc, err.strip()),
-       (1, "Sorry, user www-data may not run sudo on web01."))
+    eq("www-data: sudo -l wording", (rc, err.strip()), (1, term))
 
 
 # -- sudo's own options, whatever order they arrive in -------------------
@@ -344,10 +349,12 @@ def t_a_rejected_password_reaches_auth_log():
     ]
     for name, cond in checks:
         check("auth.log: %s" % name, cond, added[0][:100])
-    # The framing is the guest's, not the container the bodies came from.
+    # The framing is VM 940's auth.log (refdiff 108-109): sudo opens
+    # syslog without LOG_PID, so the file's tag is "sudo:" -- the pid is
+    # the journal's.
     for i, ln in enumerate(added):
-        check("auth.log line %d uses the guest's sudo[pid] framing" % i,
-              " web01 sudo[" in ln, ln[:60])
+        check("auth.log line %d uses the file's sudo: framing" % i,
+              " web01 sudo: " in ln, ln[:60])
 
 
 def t_the_other_two_outcomes_still_log_what_they_did():
@@ -355,10 +362,13 @@ def t_the_other_two_outcomes_still_log_what_they_did():
     ok = _authlog_delta("deploy", "echo 'deploy123' | sudo -S true")
     eq("a successful sudo still writes three lines", len(ok), 3)
     refused = _authlog_delta("www-data", "sudo id")
-    eq("a not-in-sudoers refusal still writes one line", len(refused), 1)
+    # With no tty, pam_unix logs that it could not get a password, then
+    # sudo logs the refusal (trixie, 2026-11-23).
+    eq("a not-in-sudoers refusal writes pam's line and its own",
+       len(refused), 2)
     if refused:
-        check("and says NOT in sudoers", "NOT in sudoers" in refused[0],
-              refused[0][:70])
+        check("and says NOT in sudoers", "user NOT in sudoers" in refused[-1],
+              refused[-1][:70])
 
 
 # -- and it must not be bypassable by changing your name ----------------

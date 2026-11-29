@@ -189,11 +189,15 @@ def main():
                   "%s: %s/%s" % (OWNER[name], d, name))
     check("dpkg -S on a both-directories name prints both",
           sorted(x.split(": ")[1]
-                 for x in sh.run("dpkg -S ip").strip().splitlines()),
+                 for x in sh.run("dpkg -S ip").strip().splitlines()
+                 if x.endswith("bin/ip")),
           ["/usr/bin/ip", "/usr/sbin/ip"])
+    # ...beside anything else of kmod's whose path contains the name (its
+    # bash completion, since the measured list, batch 36).
     check("dpkg -S lsmod prints both too",
           sorted(x.split(": ")[1]
-                 for x in sh.run("dpkg -S lsmod").strip().splitlines()),
+                 for x in sh.run("dpkg -S lsmod").strip().splitlines()
+                 if "bin/" in x),
           ["/usr/bin/lsmod", "/usr/sbin/lsmod"])
     check("dpkg -S on a path that does not exist still refuses",
           sh.run("dpkg -S /no/such/file 2>&1").strip(),
@@ -255,14 +259,15 @@ def main():
         check("...and the target exists: %s" % final,
               sh.run("test -e %s && echo y" % final).strip(), "y")
 
-    # The eight still to do, so the count is stated rather than implied.
-    # Each needs /etc/alternatives to carry the name first.
-    for path in ("/usr/bin/which", "/usr/sbin/iptables",
-                 "/usr/sbin/iptables-save", "/usr/sbin/iptables-restore",
-                 "/usr/sbin/ip6tables", "/usr/sbin/ip6tables-save",
-                 "/usr/sbin/ip6tables-restore", "/usr/bin/py3versions"):
-        check("known gap, alternatives not modelled: %s" % path,
-              sh.run("readlink %s" % path).strip(), "")
+    # All eight that used to be listed here as a known gap are modelled
+    # now. Seven are in altlinktest.py, which owns the whole chain --
+    # which, iptables and ip6tables with their -save and -restore slaves
+    # -- and the eighth, py3versions, landed with scriptkindtest.py,
+    # which owns it along with the script it points at. Asserted there
+    # rather than twice, so there is one place to change.
+    check("no known-gap link is left unmodelled",
+          [p for p in ("/usr/bin/py3versions",)
+           if not sh.run("readlink %s" % p).strip()], [])
 
     # ---- init is systemd under another name ------------------------------
     # Measured with systemd-sysv installed: systemd reads argv[0], so the
@@ -313,7 +318,8 @@ def main():
     check("...and lands on the target",
           w.run("cat /usr/bin/wtmpdb").strip(), "#!/bin/sh\necho replaced")
     check("...so dpkg -V names the file whose bytes changed",
-          w.run("dpkg -V wtmpdb").strip(), "??5??????   /usr/bin/wtmpdb")
+          w.run("dpkg -V wtmpdb | grep -v '^missing     /usr/share/man/'")
+          .strip(), "??5??????   /usr/bin/wtmpdb")
     check("...and the name runs what the attacker put there",
           w.run("last").strip(), "replaced")
     # rm takes the link, not the target: unlink does not follow.
@@ -325,10 +331,18 @@ def main():
     # kernel checks the inode it is about to write.
     w2 = fs.Shell(fs.VFS())
     w2.exec_mode = True
+    # The size before the write, not a literal. This pinned 166955, which
+    # was never a fact about wtmpdb: synthetic binary sizes came out of one
+    # shared Random() in iteration order, so inserting any package above it
+    # in _PKG_FILES renumbered this file. The sizes are seeded per name now,
+    # and the question here was only ever "did the write land".
+    _before = w2.run("stat -c %s /usr/bin/wtmpdb").strip()
     w2.run("chattr +i /usr/bin/wtmpdb")
     w2.run("printf x > /usr/bin/last")
     check("an immutable target refuses a write through the link",
-          w2.run("stat -c %s /usr/bin/wtmpdb").strip(), "166955")
+          w2.run("stat -c %s /usr/bin/wtmpdb").strip(), _before)
+    check("...and the size it kept is a real one",
+          _before.isdigit() and int(_before) > 1024, True)
 
     print("\nbindirtest: passed %d, failed %d" % (ok, bad))
     return 1 if bad else 0

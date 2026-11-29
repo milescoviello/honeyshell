@@ -96,7 +96,10 @@ def first(text):
 check("the table is not empty", len(helpdb.HELP) >= 29, True)
 
 # --- every entry, on the stream it belongs on, with its own status
-for name in sorted(helpdb.HELP):
+for name in sorted(n for n in helpdb.HELP
+                   # awk and nawk follow the alternative (gawk now), which
+                   # helpdb's measured mawk text predates; checked below.
+                   if n not in ("awk", "nawk")):
     want_out, want_err, want_rc = helpdb.HELP[name]
     check("%s --help stdout" % name, out_of("%s --help" % name), want_out)
     check("%s --help stderr" % name, err_of("%s --help" % name), want_err)
@@ -112,14 +115,18 @@ check("...and neither is on stderr",
       (err_of("curl --help"), err_of("wget --help")), ("", ""),
       "a help text on stderr disappears under 2>/dev/null")
 
-# --- awk is mawk and says so
-check("awk --help identifies as mawk",
+# --- awk is gawk and says so: mariadb-server depends on gawk, whose
+# alternative outranks mawk's (VM 940, refdiff batches 35-36). gawk names
+# itself by argv[0]; mawk by name is still mawk.
+check("awk --help identifies as gawk",
       first(out_of("awk --help")),
-      "Usage: mawk [Options] [Program] [file ...]",
-      "the alternative points at mawk, so the help has to as well")
-for alias in ("mawk", "nawk"):
-    check("%s --help is the same text" % alias,
-          out_of("%s --help" % alias), out_of("awk --help"))
+      "Usage: awk [POSIX or GNU style options] -f progfile [--] file ...",
+      "the alternative points at gawk, so the help has to as well")
+check("nawk --help names nawk",
+      first(out_of("nawk --help")),
+      "Usage: nawk [POSIX or GNU style options] -f progfile [--] file ...")
+check("mawk --help is mawk's", first(out_of("mawk --help")),
+      "Usage: mawk [Options] [Program] [file ...]")
 
 # --- the five where --help is not help
 check("which splits across both streams",
@@ -199,8 +206,12 @@ for _d in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"):
 _generic = sorted(n for n in _names
                   if "[OPTION]... [FILE]..." in sh.run("%s --help 2>&1" % n)[:220]
                   and len(sh.run("%s --help 2>&1" % n)) < 200)
+# A packaged script answering with its own short usage (xzless, zmore: the
+# real bytes since refdiff batch 35) is not the stub, whatever it looks like.
+_scripts = {p.rsplit("/", 1)[1] for p, v in fakeshell.closuredata.NODES.items()
+            if v[0] == "z"} | set(fakeshell.closurehelp.HELP)
 check("nothing new answers --help with the stock template",
-      [n for n in _generic if n not in TEMPLATE_OK], [],
+      [n for n in _generic if n not in TEMPLATE_OK and n not in _scripts], [],
       "a name here has never been measured against the guest")
 check("...and the ones that do are only the ones with a reason",
       len(_generic) <= len(TEMPLATE_OK), True,

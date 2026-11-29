@@ -274,9 +274,15 @@ def t_the_gpu_questions_it_actually_asked():
     # payload, and got "command not found" twice. The box now answers it.
     check("nvidia-smi runs",
           s.run("nvidia-smi >/dev/null 2>&1; echo $?").strip(), "0")
+    # Padded to the driver's column, which is 56, not the 43 this pinned
+    # before. nvsmiflagtest.py asserts the column; this asserts that the
+    # pipeline 203.0.113.64 actually ran still names the card.
     check("the pipeline it used names the card",
           s.run("nvidia-smi -q | grep 'Product Name' | head -n 1").strip(),
-          "Product Name                          : " + nvidia.GPU_NAME)
+          # The driver pads the key so the colon lands at column 56, but
+          # the line is indented four and `.strip()` eats that, so what
+          # this pipeline sees is 51.
+          "Product Name".ljust(51) + ": " + nvidia.GPU_NAME)
     check("...and its counting form counts every card",
           s.run("nvidia-smi -q | grep 'Product Name' | grep . -c").strip(),
           str(nvidia.GPU_COUNT))

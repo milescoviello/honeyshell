@@ -191,7 +191,10 @@ def t_timeout_reports_that_it_timed_out():
     eq("a command that finishes keeps its own status", (o, rc), ("hi\n", 0))
     check("and returns immediately", time.time() - t0 < 2.0, "slow")
     o, rc = run(s, "timeout -s KILL 1 sleep 5")
-    eq("-s is parsed, not run as the command", rc, 124)
+    # 137, not 124: GNU timeout keeps the status when the signal was KILL
+    # (timeout.c sets preserve_status), measured in debian:trixie --
+    # `timeout -s KILL 1 sleep 5; echo $?` prints the Killed job line, 137.
+    eq("-s is parsed, not run as the command", rc, 137)
     check("and no command called -s was attempted",
           "-s: command not found" not in o, o[:80])
     o, rc = run(s, "timeout -k 1 1 sleep 5")

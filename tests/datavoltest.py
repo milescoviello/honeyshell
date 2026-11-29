@@ -94,6 +94,30 @@ def K(name, default=None):
     return getattr(fs, name, default)
 
 
+def _close_size(ul, df):
+    """True when two humanised sizes are the same number, two rules.
+
+    util-linux rounds to nearest and keeps a decimal; coreutils rounds
+    up. 15.6G against 16G is agreement; 15.6G against 11G is not.
+    """
+    def val(s):
+        s = s.strip()
+        if not s or s[-1] not in "KMGTP":
+            return None
+        mult = {"K": 1, "M": 1024, "G": 1024 ** 2, "T": 1024 ** 3,
+                "P": 1024 ** 4}[s[-1]]
+        try:
+            return float(s[:-1]) * mult
+        except ValueError:
+            return None
+    a, b = val(ul), val(df)
+    if a is None or b is None:
+        return ul == df
+    # within one display step of the coarser of the two
+    step = max(a, b) * 0.1
+    return b >= a - step and b - a <= step
+
+
 def dfrow(cmd):
     out = R(cmd)[0].splitlines()
     return out[1].split() if len(out) > 1 else []
@@ -233,8 +257,10 @@ def t_data_is_a_mounted_filesystem():
 
 
 def t_the_workload_writes_to_a_filesystem_that_exists():
-    """Every /data path on a command line resolves to the /data mount."""
-    ps = R("ps aux")[0]
+    """Every /data path on a command line resolves to the /data mount --
+    the running jobs', and the shard builder's in mlops's crontab (it is
+    in ps only while it is cutting an export)."""
+    ps = R("ps aux")[0] + R("crontab -l -u mlops")[0]
     paths = sorted(set(re.findall(r"(/data/[A-Za-z0-9_.-]+)", ps)))
     check("the workload names /data paths", len(paths) >= 2,
           "found %r" % paths)
@@ -339,8 +365,18 @@ def t_lsblk_and_df_agree_on_usage():
               "lsblk=%s df=%s" % (f[1], row[4]))
         check("...and no further above it than the reserve explains for %s"
               % f[0], gap <= 8, "lsblk=%s df=%s" % (f[1], row[4]))
-        check("lsblk FSAVAIL matches df for %s" % f[0], f[2] == row[3],
-              "lsblk=%s df=%s" % (f[2], row[3]))
+        # NOT equality. lsblk's FSAVAIL and df's Avail are the same byte
+        # count rendered by two rules, and the real pair disagrees:
+        # measured on a 20G ext4 loop device with 3G written, lsblk said
+        # FSAVAIL 15.6G and FSUSE% 15% while df said Avail 16G and Use%
+        # 16%, off one number -- 16,719,073,280 bytes, which `lsblk -b`
+        # and `df` in 1K blocks both report exactly. So the check is that
+        # neither is more than one step above the other, and that df
+        # never reads BELOW lsblk, because coreutils rounds up where
+        # util-linux rounds to nearest.
+        check("lsblk FSAVAIL is df's Avail, rounded the other way, for %s"
+              % f[0],
+              _close_size(f[2], row[3]), "lsblk=%s df=%s" % (f[2], row[3]))
     check("lsblk prints filesystem columns", seen >= 2, "rows=%d" % seen)
 
 
@@ -551,9 +587,15 @@ def t_the_controller_and_its_driver_both_exist():
                     R("lspci -k -s 02:00.0")[0])
     check("the controller has a driver", bool(drv), "none")
     if drv:
-        check("that driver is a loaded module",
+        # ...loaded, or built in: the cloud kernel builds nvme in
+        # (CONFIG_BLK_DEV_NVME=y, VM 940), so it is in modules.builtin and
+        # not in lsmod.
+        check("that driver is loaded or built in",
               re.search(r"^%s\s" % drv.group(1), R("lsmod")[0], re.M)
-              is not None, drv.group(1))
+              is not None or bool(R("grep -l /%s.ko "
+                                    "/lib/modules/$(uname -r)/modules.builtin"
+                                    % drv.group(1))[0].strip()),
+              drv.group(1))
 
 
 def t_udev_devlinks_all_resolve():
@@ -600,6 +642,15 @@ def t_each_disk_reports_its_own_partition_table():
             continue
         prop = R("udevadm info -q property -n /dev/%s" % f[3])[0]
         m = re.search(r"^ID_PART_TABLE_UUID=(\S+)$", prop, re.M)
+        # A partition repeats its own disk's table (VM 940, refdiff 55:
+        # ID_PART_TABLE_UUID on sda1/sda14/sda15 is sda's); what must not
+        # happen is one disk reporting another disk's.
+        if m and "DEVTYPE=partition" in prop:
+            _own = re.sub(r"p?\d+$", "", f[3])
+            check("partition %s carries its own disk's table" % f[3],
+                  tables.get(m.group(1)) == _own,
+                  "%s belongs to %s" % (m.group(1), tables.get(m.group(1))))
+            continue
         if m:
             check("table uuid %s is not shared" % f[3],
                   m.group(1) not in tables,
@@ -614,9 +665,12 @@ def t_root_inodes_track_the_root_partition():
     if ri is None or rp is None:
         check("ROOT_INODES and ROOT_PART_BLOCKS exist", False, "missing")
         return
-    # mkfs.ext4's default is one inode per 16384 bytes.
-    check("ROOT_INODES is the partition over 16", ri == rp // 16,
-          "inodes=%d part/16=%d" % (ri, rp // 16))
+    # mkfs.ext4's default is one inode per 16384 bytes -- 8192 to each
+    # 32768-block group -- and a grown filesystem has whole groups of
+    # them: VM 940's 159 groups are 1302528 inodes (refdiff 56).
+    groups = -(-(rp // 4) // 32768)
+    check("ROOT_INODES is 8192 per block group", ri == groups * 8192,
+          "inodes=%d groups*8192=%d" % (ri, groups * 8192))
     row = dfrow("df -i /")
     check("df -i / reports ROOT_INODES", len(row) > 1 and row[1] == str(ri),
           " ".join(row))

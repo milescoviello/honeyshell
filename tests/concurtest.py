@@ -184,10 +184,35 @@ def t_remove_during_listdir():
     check("rm -rf during ls -R raises nothing", errs, [])
 
 
+def t_sftp_seeding_races_shells():
+    """An sftp channel seeds the box without a Shell (Shell.seed_vfs).
+
+    Two channels of one connection can be a shell and an sftp session
+    starting together, so the two ways in race for the same first
+    seeding. Whichever wins, df is the one a box of shells alone has.
+    """
+    seq = F.VFS()
+    for i in range(12):
+        F.Shell(vfs=seq, user="root").run("echo hi > /tmp/m%d" % i)
+    for _ in range(3):
+        v = F.VFS()
+
+        def shell(i=0):
+            F.Shell(vfs=v, user="root").run("echo hi > /tmp/m%d" % i)
+
+        errs = _run_threads([lambda i=i: shell(i) for i in range(12)]
+                            + [lambda: F.Shell.seed_vfs(v)] * 12)
+        check("sftp seeding beside shells raises nothing", errs, [])
+        check("...and leaves base_blocks as shells alone do",
+              (v._base_inodes, v._base_blocks),
+              (seq._base_inodes, seq._base_blocks))
+
+
 def main():
     for fn in (t_concurrent_construction_does_not_raise,
                t_block_accounting_is_interleaving_independent,
                t_df_agrees_after_concurrent_sessions,
+               t_sftp_seeding_races_shells,
                t_walkers_survive_concurrent_writes,
                t_remove_during_listdir):
         fn()

@@ -92,17 +92,21 @@ def main():
     sh = shell()
 
     # ---- ps agrees with itself ------------------------------------------
+    # Every listing here leaves out the ps that made it: a real ps lists
+    # its own process, which has exited before /proc is walked.
     per_pid = {}
-    for line in out(sh, "ps -eo pid,nlwp --no-headers").splitlines():
+    for line in out(sh, "ps -eo pid,nlwp,comm --no-headers").splitlines():
         f = line.split()
-        if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+        if (len(f) == 3 and f[0].isdigit() and f[1].isdigit()
+                and f[2] != "ps"):
             per_pid[int(f[0])] = int(f[1])
     check("ps reports processes at all", bool(per_pid), True)
     check("nlwp is not the literal 1 for everything",
           any(v > 1 for v in per_pid.values()), True,
           "a 32-thread database reporting one thread is the old bug")
 
-    lrows = [l for l in out(sh, "ps -eL --no-headers").splitlines() if l.strip()]
+    lrows = [l for l in out(sh, "ps -eL --no-headers").splitlines()
+             if l.strip() and l.split()[-1] != "ps"]
     check("ps -eL expands to one row per thread",
           len(lrows), sum(per_pid.values()),
           "-L printing one row per process is the old bug")
@@ -156,9 +160,10 @@ def main():
         check("task dirs total == ps -eL rows", total, len(lrows))
 
         lwps = {}
-        for line in out(sh, "ps -eLo pid,lwp --no-headers").splitlines():
+        for line in out(sh, "ps -eLo pid,lwp,comm --no-headers").splitlines():
             f = line.split()
-            if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+            if (len(f) == 3 and f[0].isdigit() and f[1].isdigit()
+                    and f[2] != "ps"):
                 lwps.setdefault(int(f[0]), []).append(int(f[1]))
         missing = []
         for pid, tids in lwps.items():
@@ -191,7 +196,7 @@ def main():
     # three agreed:
     #     ps -o nlwp -p 884          32
     #     /proc/884/status Threads   32
-    #     ps -eL -p 884              32 rows
+    #     ps -L -p 884               32 rows
     #     ls /proc/884/task           1
     # The exporter had it right -- it builds these from tid_map, so htop
     # read 32 -- but the VFS, which is what the attacker's own shell walks,
@@ -201,7 +206,9 @@ def main():
     rows = []
     for line in (shx.run("ps -eo pid,nlwp,args --no-headers") or "").splitlines():
         f = line.split(None, 2)
-        if len(f) >= 3 and f[0].isdigit():
+        # Not the ps itself: a real ps lists its own process, which has
+        # exited before /proc/<pid>/task is walked.
+        if len(f) >= 3 and f[0].isdigit() and not f[2].startswith("ps -eo"):
             rows.append((int(f[0]), int(f[1]), f[2]))
     check("the process table is populated", len(rows) > 400, True, len(rows))
     mismatched = []
@@ -213,9 +220,12 @@ def main():
             mismatched.append((pid, nlwp, len(ents), args[:20]))
     check("every process has one task directory per thread",
           mismatched, [], mismatched[:5])
+    # Less the ps's own thread: a real `ps -eL` lists itself, and the ps
+    # has exited before anything walks /proc.
     check("the box's task directories total its thread count",
           total_dirs,
-          len((shx.run("ps -eL --no-headers") or "").splitlines()))
+          len([l for l in (shx.run("ps -eL --no-headers") or "").splitlines()
+               if l.split() and l.split()[-1] != "ps"]))
     for pid in (884, 21400):
         ents = sorted(shx.fs.listdir("/proc/%d/task" % pid) or [], key=int)
         check("pid %d lists its main thread first, with tid == pid" % pid,
@@ -282,7 +292,7 @@ def main():
     # ---- a filtered ps must name the same threads as an unfiltered one.
     # tid_map allocates the extra ids from a counter above the highest pid
     # it is shown, so it answers correctly only when every caller hands it
-    # the whole process table. `ps -eL -p 884` narrowed rows to one
+    # the whole process table. `ps -L -p 884` narrowed rows to one
     # process first, which started that counter at 885 and produced
     # 884 885 886 887 -- while /proc/884/task, built from every process,
     # held 21440 upwards. Both said 32 threads and agreed on nothing else,
@@ -309,10 +319,20 @@ def main():
 
     for _p in (884,):
         _task = sorted(_out("ls /proc/%d/task" % _p).split(), key=int)
-        _filt = _lwps("ps -eL -p %d --no-headers" % _p)
-        check("pid %d: ps -eL -p names the threads /proc has" % _p,
+        # -L -p, not -eL -p: this suite used to spell "filtered" with an
+        # -e in it, and ps ORs its selections -- `ps -eL -p 884` is every
+        # thread on the box, not that process's. Measured on the guest,
+        # where `ps -eL -p <pid>` and `ps -eL` are both 101 rows and
+        # `ps -L -p <pid>` is one. Sweep 308 unioned the selectors here
+        # and this expectation was the only thing that disagreed.
+        _filt = _lwps("ps -L -p %d --no-headers" % _p)
+        check("pid %d: ps -L -p names the threads /proc has" % _p,
               _filt, _task,
               "a filtered ps built its own tid map from the filtered table")
+        check("pid %d: and -eL -p is not a filter at all" % _p,
+              len(_lwps("ps -eL -p %d --no-headers" % _p))
+              == len(_lwps("ps -eL --no-headers")), True,
+              "-e selects every process and -p cannot subtract from it")
         _all = _lwps("ps -eL --no-headers")
         check("pid %d: and an unfiltered ps names them too" % _p,
               [t for t in _task if t in _all], _task)
@@ -348,14 +368,16 @@ def main():
         return len(t.split("\n")) if t else 0
 
     _procs = _n("ps -e --no-headers")
-    _tasks = _n("ps -eL --no-headers")
+    # Less the ps's own row, which a real `ps -eL` also prints and
+    # /proc/loadavg -- read by a different command -- does not count.
+    _tasks = _n("ps -eL --no-headers") - 1
     _load = _o("cat /proc/loadavg").split()
     check("loadavg's task total is the thread count",
           int(_load[3].split("/")[1]), _tasks,
           "field four is running/total, and total counts threads")
-    check("-eT agrees with -eL", _n("ps -eT --no-headers"), _tasks)
+    check("-eT agrees with -eL", _n("ps -eT --no-headers") - 1, _tasks)
     check("-eLf lists threads, not processes",
-          _n("ps -eLf --no-headers"), _tasks,
+          _n("ps -eLf --no-headers") - 1, _tasks,
           "the -ef branch iterated processes and ignored -L entirely")
     check("...and is not merely the process count",
           _n("ps -eLf --no-headers") == _procs, False)
@@ -364,7 +386,7 @@ def main():
           "UID          PID    PPID     LWP  C NLWP STIME TTY          TIME CMD",
           "measured byte-exact against procps 4.0.4")
     check("-em lists each process and then its threads",
-          _n("ps -em --no-headers"), _procs + _tasks,
+          _n("ps -em --no-headers"), _procs + _tasks + 1,
           "procps prints the process row, then one '-' row per thread")
     # The same process, counted six ways.
     _pid = None

@@ -138,7 +138,8 @@ def t_last_and_who_and_w_agree_on_the_live_session():
     check("last reports the peer", s.peer in last_out, last_out[:80])
     # The times all come from one login.
     tw = re.search(r"(\d\d:\d\d)", who_out.split("(")[0])
-    tl = re.search(r"(\d\d:\d\d)\s+still", last_out)
+    # wtmpdb's last: "Fri Nov 20 00:54 - still logged in".
+    tl = re.search(r"(\d\d:\d\d)\s+-?\s*still", last_out)
     check("who and last agree on the login minute",
           tw and tl and tw.group(1) == tl.group(1),
           "%s vs %s" % (tw and tw.group(1), tl and tl.group(1)))
@@ -180,7 +181,7 @@ def t_lastlog_is_gone_but_its_file_is_not():
 
 def t_every_utmp_tool_that_runs_has_an_owning_package():
     s = sh()
-    for tool in ("last", "lastb", "mesg", "utmpdump", "who", "w", "users"):
+    for tool in ("last", "who", "w", "users"):
         path, rc = run(s, "command -v %s" % tool)
         eq("%s is on PATH" % tool, rc, 0)
         o, rc2 = run(s, "dpkg -S %s" % path.strip())
@@ -193,34 +194,46 @@ def t_every_utmp_tool_that_runs_has_an_owning_package():
     # leaves no /usr/bin/last at all, and `dpkg -S /usr/bin/last` there
     # answers wtmpdb. This suite used to assert the opposite, so dpkg here
     # named a package that does not provide the file.
+    # ...and mesg and utmpdump are on trixie in no package at all: refdiff
+    # batch 14 stat'ed both bin directories and found neither, and its
+    # util-linux-extra is nineteen tools without them. The note above
+    # said util-linux-extra owned them, which nobody had measured.
     o, _ = run(s, "dpkg -L util-linux-extra")
-    for tool in ("mesg", "utmpdump"):
-        check("util-linux-extra ships %s" % tool, "/usr/bin/" + tool in o,
-              o[:100])
-    for tool in ("last", "lastb"):
+    for tool in ("mesg", "utmpdump", "last", "lastb"):
         check("util-linux-extra does not ship %s" % tool,
               "/usr/bin/" + tool not in o, o[:100])
     o, _ = run(s, "dpkg -L wtmpdb")
-    for tool in ("last", "lastb"):
-        check("wtmpdb ships %s" % tool, "/usr/bin/" + tool in o, o[:100])
-        o2, _ = run(s, "dpkg -S /usr/bin/%s" % tool)
-        eq("dpkg -S /usr/bin/%s" % tool, o2.strip(),
-           "wtmpdb: /usr/bin/%s" % tool)
+    check("wtmpdb ships last", "/usr/bin/last" in o, o[:100])
+    o2, _ = run(s, "dpkg -S /usr/bin/last")
+    eq("dpkg -S /usr/bin/last", o2.strip(), "wtmpdb: /usr/bin/last")
+    # ...and nothing ships lastb: decision 72, settled 2026-11-19. `grep -c
+    # lastb` over wtmpdb's file list is 0 on a real trixie and `dpkg -S
+    # /usr/bin/lastb` finds no owner even with util-linux-extra installed.
+    check("wtmpdb does not ship lastb", "/usr/bin/lastb" not in o, o[:100])
+    _o3, rc3 = run(s, "dpkg -S /usr/bin/lastb")
+    eq("dpkg -S /usr/bin/lastb finds no owner", rc3, 1)
     for pkg in ("util-linux-extra", "wtmpdb"):
-        o, _ = run(s, "for f in $(dpkg -L %s); do test -e $f || "
-                      "echo MISSING $f; done" % pkg)
+        # A man page is listed though the excludes keep it off the disk
+        # (dpkg keeps excluded paths in the list: trixie, measured).
+        o, _ = run(s, "for f in $(dpkg -L %s | grep -v ^/usr/share/man/); "
+                      "do test -e $f || echo MISSING $f; done" % pkg)
         eq("every file %s lists exists" % pkg, o.strip(), "")
 
     # wtmpdb documents the limit three ways and only the bare -N form was
     # parsed, so `last -n 5` -- the spelling in its own help text -- printed
     # every entry there was. Anyone running it is counting lines.
+    # The footer is matched on its shape, not on the literal "wtmp begins":
+    # wtmpdb signs off "wtmpdb begins" and `last -f PATH` echoes the path,
+    # so a literal prefix stopped matching and the footer was counted as an
+    # entry.
+    _foot = re.compile(r"^\S+ begins \w")
     full, _ = run(s, "last")
     total = len([l for l in full.splitlines()
-                 if l.strip() and not l.startswith("wtmp begins")])
+                 if l.strip() and not _foot.match(l)])
     for form in ("-n 1", "--limit 1", "-1"):
         o, _ = run(s, "last %s" % form)
         n = len([l for l in o.splitlines()
-                 if l.strip() and not l.startswith("wtmp begins")])
+                 if l.strip() and not _foot.match(l)])
         eq("last %s returns one entry" % form, n, 1)
     check("and the unlimited form still returns more", total > 1,
           "only %d entries" % total)
@@ -237,63 +250,34 @@ def t_every_utmp_tool_that_runs_has_an_owning_package():
           o.split()[2] != host, o[:70])
 
 
-def t_lastb_reads_the_empty_btmp():
+def t_lastb_is_not_on_trixie():
     s = sh()
-    o, rc = run(s, "lastb")
-    eq("lastb rc", rc, 0)
-    body = [l for l in o.splitlines()
-            if l.strip() and not l.startswith("btmp begins")]
-    eq("lastb reports no failed logins", body, [])
-    check("lastb prints the btmp footer", "btmp begins" in o, o[:80])
-    m = re.search(r"btmp begins (.+)", o)
-    if m:
-        t = time.mktime(time.strptime(m.group(1).strip(),
-                                      "%a %b %d %H:%M:%S %Y"))
-        # Measured, not guessed: `last -f empty` on util-linux 2.40 prints
-        # "begins" with the current time, because "begins" is the first
-        # record read and there is no record to read. This suite used to
-        # require the file's mtime instead, which no real lastb prints.
-        check("an empty btmp begins now, as util-linux prints it",
-              abs(t - time.time()) < 300, m.group(1))
+    _o, rc = run(s, "lastb")
+    eq("lastb is command not found, as on a real trixie", rc, 127)
     size, _ = run(s, "wc -c < /var/log/btmp")
-    eq("btmp is empty, matching what lastb printed", size.strip(), "0")
+    eq("and btmp is the empty file it is there", size.strip(), "0")
 
-
-def t_utmpdump_matches_last():
+def t_no_mesg_or_utmpdump_on_trixie():
     s = sh()
-    o, rc = run(s, "utmpdump /var/log/wtmp")
-    eq("utmpdump rc", rc, 0)
-    check("utmpdump announces the file", "Utmp dump of /var/log/wtmp" in o,
-          o[:60])
-    rows = [l for l in o.splitlines() if l.startswith("[")]
-    check("utmpdump produced records", rows, o[:80])
-    last_out, _ = run(s, "last")
-    for user in set(l.split()[0] for l in last_out.splitlines()
-                    if l.strip() and not l.startswith("wtmp")):
-        if user == "reboot":
-            continue
-        check("utmpdump shows %s like last does" % user,
-              any(user in r for r in rows), rows[:2])
-    o, rc = run(s, "utmpdump /var/log/nope")
-    eq("a missing file is an error", rc, 1)
+    for tool in ("mesg", "utmpdump"):
+        _o, rc = run(s, tool)
+        eq("%s is command not found, as on trixie" % tool, rc, 127)
 
 
-def t_run_utmp_exists_and_matches_who():
+def t_logind_backs_who_and_there_is_no_utmp():
+    """trixie: no /run/utmp, so no run-level record either; logind holds
+    the sessions and who -b reads the boot time (guest, 2026-11-19)."""
     s = sh()
     o, rc = run(s, "ls -l /run/utmp")
-    eq("/run/utmp exists", rc, 0)
-    check("it belongs to group utmp", " utmp " in o, o[:70])
-    size, _ = run(s, "wc -c < /run/utmp")
-    n = int(size.strip())
-    check("whole records", n % 384 == 0, size)
+    check("/run/utmp does not exist", rc != 0, o[:70])
+    n, _ = run(s, "grep -l '^CLASS=user$' /run/systemd/sessions/* | wc -l")
     who, _ = run(s, "who")
-    eq("boot, run-level, and one record per session in who",
-       n // 384, 2 + len(who.strip().splitlines()))
-    # who -b and who -r are the two extra records, and both come from boot.
+    eq("one logind session per line of who",
+       int(n.strip() or 0), len(who.strip().splitlines()))
     b, _ = run(s, "who -b")
     r, _ = run(s, "who -r")
     check("who -b names the boot", "system boot" in b, b[:60])
-    check("who -r names a run level", "run-level" in r, r[:60])
+    eq("who -r has no run level to name", r.strip(), "")
     bt = re.search(r"(\d{4}-\d\d-\d\d \d\d:\d\d)", b)
     check("who -b agrees with uptime", bt, b[:60])
     if bt:
@@ -314,7 +298,10 @@ def t_loginctl_session_is_the_one_the_journal_logged():
     sid, uid, user = m.group(1), m.group(2), m.group(3)
     eq("the session belongs to us", user, s.user)
     eq("with our uid", uid, "0")
-    j, _ = run(s, "journalctl | grep 'New session' | tail -1")
+    # The login's own line: logind writes a second one for the user
+    # manager's session right after it, so the last line is that one.
+    j, _ = run(s, "journalctl | grep 'New session %s of user' | tail -1"
+               % sid)
     check("the journal logged a session for us", "New session" in j, j[:80])
     jm = re.search(r"New session (\d+) of user (\S+)\.", j)
     check("journal session line parses", jm, j[:80])

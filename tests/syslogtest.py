@@ -168,6 +168,39 @@ check("-s also writes the file, not only stderr",
       out(L, "logger -s -t t2 MARKboth 2>/dev/null; "
              "grep -c MARKboth /var/log/syslog").strip(), "1")
 
+# ------------------------------------------------- a non-root subshell
+# A subshell is built from its parent's fs, which for a non-root user is a
+# CredFS, so the rsyslog append went through CredFS.write and its missing
+# `system` keyword: `sh -c 'logger x'` as deploy raised TypeError and the
+# exec crashed. Live 2026-11-20..22, 6 sessions of the w.sh miner loader,
+# all dying on `sh -lc '... systemctl --user enable --now ...'`.
+N = fakeshell.Shell(vfs=fakeshell.VFS(), user="deploy",
+                    peer="198.51.100.23", peer_port=40888)
+
+
+def syslog_bytes(sh):
+    node = fakeshell.uncredentialed(sh.rawfs).nodes.get("/var/log/syslog")
+    return (node.content or b"") if node is not None else b""
+
+
+check("deploy: logger inside sh -c does not crash",
+      out(N, "sh -c 'logger -t mytag MARKsubuser'; echo rc=$?").strip(),
+      "rc=0")
+check("...and its line still reaches syslog",
+      b"MARKsubuser" in syslog_bytes(N), True,
+      "rsyslog writes as root whoever ran logger")
+check("...which deploy still cannot read",
+      out(N, "cat /var/log/syslog >/dev/null 2>&1; echo rc=$?").strip(),
+      "rc=1")
+out(N, "mkdir -p ~/.config/systemd/user && printf '[Service]\\n"
+       "ExecStart=/bin/true\\n[Install]\\nWantedBy=default.target\\n'"
+       " > ~/.config/systemd/user/watcher-netai.service")
+check("deploy: systemctl --user enable --now inside sh -lc does not crash",
+      out(N, "sh -lc 'systemctl --user daemon-reload && "
+             "systemctl --user enable --now watcher-netai.service'; "
+             "echo rc=$?").strip().splitlines()[-1:],
+      ["rc=0"])
+
 print("%d checks, %d failed" % (len(CHECKS), len(FAILS)))
 for f in FAILS:
     print(f)

@@ -8,6 +8,10 @@ they were finally run on 2026-09-22, three of eight were false:
         claimed  /dev/sda1        63G  4.1G   56G   7% /
         printed  /dev/sda1       1.8T  384G  1.3T  23% /
 
+(the Avail figure became 1.4T in sweep 309, when df -h learned to
+round up the way coreutils does -- the README was re-run against the
+corrected output, which is what this suite is for)
+
 a figure from an earlier persona that had outlived it; an example wrapped
 across two comment lines that silently dropped a field; and a "command not
 found" shown as output when it goes to stderr, so print() of it prints an

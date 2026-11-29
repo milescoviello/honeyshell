@@ -85,7 +85,9 @@ SECURITY_EXPECTED = sorted([
     "access.conf", "faillock.conf", "group.conf", "limits.conf",
     "limits.d", "namespace.conf", "namespace.d", "namespace.init",
     "opasswd", "pam_env.conf", "pwhistory.conf", "sepermit.conf",
-    "time.conf"])
+    "time.conf",
+    # mariadb-server's, for its PAM plugin (VM 940, batch 36).
+    "user_map.conf"])
 
 
 def t_the_pam_directory_is_not_empty():
@@ -173,7 +175,7 @@ def t_dpkg_owns_the_files_it_shipped():
         eq("dpkg -S %s" % path, o.strip(), "%s: %s" % (pkg, path))
     o, rc = run(s, "dpkg -S /etc/security/limits.conf")
     eq("limits.conf belongs to libpam-modules", o.strip(),
-       "libpam-modules: /etc/security/limits.conf")
+       "libpam-modules:amd64: /etc/security/limits.conf")  # M-A: same, every path (refdiff batch 27)
 
 
 def t_the_generated_stack_has_no_owner():

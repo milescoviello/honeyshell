@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 r"""Does every binary on this box belong to a package?
 
 Forty-sixth coherence sweep. dpkg and the filesystem are two records of
@@ -43,11 +48,6 @@ Reference measured on the guest, as root:
 Run from `honeypot/`, or on the guest.
 """
 
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
-
 import os
 import sys
 
@@ -59,7 +59,15 @@ PASS, FAIL = [], []
 # Measured on the guest: dpkg really does disown these.
 # write went with bsdextrautils, which this box does not install:
 # it was the one unowned binary that a package could have owned.
-UNOWNED_OK = {"editor", "pager", "nawk", "lzcat", "unlzma",
+# update-alternatives' links are in no package's list: `dpkg -S` on each
+# finds nothing on trixie (VM 940, refdiff batch 14) -- awk among them, since
+# gawk's alternative outranks mawk's.
+UNOWNED_OK = {"ex", "jsondiff", "lft", "nc", "netcat", "rview", "rvim",
+              "traceproto", "traceroute", "traceroute6", "vi", "view",
+              "vim", "vimdiff",
+              "editor", "pager", "nawk", "lzcat", "unlzma", "awk", "lzcmp",
+              "lzdiff", "lzegrep", "lzfgrep", "lzgrep", "lzless", "lzma",
+              "lzmore", "mt", "phar", "phar.phar", "php", "pico", "which",
               # NVIDIA's .run installer puts these on disk and
               # registers nothing with dpkg. Driver 595.84 is newer
               # than Debian 13 packages, so a package owning them
@@ -112,7 +120,13 @@ def t_usr_sbin_is_owned():
     check("there are sbin binaries", len(bins) > 20, len(bins))
     unowned = [b for b in bins
                if "no path found" in run(s, "dpkg -S /usr/sbin/%s" % b)]
-    eq("nothing in sbin is unowned", unowned, [])
+    # ...and in sbin, the iptables family's and rmt's (batch 14).
+    eq("nothing in sbin is unowned but the alternatives", unowned,
+       ["arptables", "arptables-restore", "arptables-save", "ebtables",
+        "ebtables-restore", "ebtables-save", "ip6tables",
+        "ip6tables-restore", "ip6tables-save", "iptables",
+        "iptables-restore", "iptables-save", "rmt", "tcptraceroute",
+        "traceroute"])
 
 
 def t_the_ones_this_sweep_fixed():
@@ -146,14 +160,17 @@ def t_every_named_owner_is_installed():
     for line in run(s, "dpkg -l").splitlines():
         f = line.split()
         if line.startswith("ii") and len(f) > 1:
-            listed.add(f[1])
+            # Multi-Arch: same packages are listed as name:amd64.
+            listed.add(f[1].split(":")[0])
     check("dpkg -l returned packages", len(listed) > 50, len(listed))
     named = set()
     for d in ("/usr/bin", "/usr/sbin"):
         for b in run(s, "ls %s" % d).split()[:400]:
             out = run(s, "dpkg -S %s/%s" % (d, b))
             if ":" in out and "no path found" not in out:
-                named.add(out.split(":", 1)[0].strip())
+                # "libdbi-perl:amd64: /usr/bin/dbiprof" -- the owner is
+                # everything before ": /", less its architecture.
+                named.add(out.split(": /", 1)[0].strip().split(":")[0])
     missing = sorted(named - listed)
     eq("every owner appears in dpkg -l", missing, [])
     check("and owners were actually found", len(named) > 20, len(named))

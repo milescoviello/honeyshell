@@ -36,6 +36,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fakeshell
@@ -59,7 +60,9 @@ def shell():
 
 
 S = shell()
-installed = [n for n, _v, _a in S.PACKAGES]
+# A Multi-Arch: same package's info files carry its architecture, as dpkg
+# names them: libc6:amd64.list, 152 of the guest's 375 (refdiff batch 41).
+installed = [fakeshell.Shell._dpkg_ma_name(n) for n, _v, _a in S.PACKAGES]
 listfiles = sorted(f[:-5] for f in S.run("ls /var/lib/dpkg/info/").split()
                    if f.endswith(".list"))
 
@@ -67,16 +70,19 @@ listfiles = sorted(f[:-5] for f in S.run("ls /var/lib/dpkg/info/").split()
 check("every installed package has a .list",
       sorted(set(installed) - set(listfiles)), [],
       "119 of 190 had none, on a box where dpkg -L answered for them")
-check("no .list belongs to a package that is not installed",
-      sorted(set(listfiles) - set(installed)), [])
+# ...and the kernels the upgrades retired keep theirs, as dpkg leaves an
+# rc package's .list (VM 940 after removing 6.12.101, refdiff 96).
+rc = sorted("linux-image-" + u for u in fakeshell.kernel_story()["rc"])
+check("no .list belongs to a package that is neither installed nor rc",
+      sorted(set(listfiles) - set(installed) - set(rc)), [])
 check("the two counts are the same number",
-      (len(listfiles), len(installed)),
-      (len(installed), len(installed)),
-      "ls info/*.list | wc -l against dpkg -l | grep -c '^ii'")
+      (len(listfiles), len(installed) + len(rc)),
+      (len(installed) + len(rc), len(installed) + len(rc)),
+      "ls info/*.list | wc -l against dpkg -l | grep -c '^[ir][ic]'")
 
 # ------------------------------------------------ and it is what -L prints
 bad = [p for p in installed
-       if S.run("dpkg -L %s 2>/dev/null" % p)
+       if S.run("dpkg -L %s 2>/dev/null" % p.split(":")[0])
        != S.run("cat /var/lib/dpkg/info/%s.list 2>/dev/null" % p)]
 check("dpkg -L is a cat of the .list, for every package", bad[:4], [],
       "all 71 that had both disagreed; -L now reads the file")
@@ -90,12 +96,22 @@ check("a package's binaries are listed where they actually are",
       ["/usr/sbin/adduser", "/usr/sbin/deluser"],
       "the static bin/sbin rule put ten of these in /usr/bin")
 
-# the file is dated like the rest of the database, not like right now
+# the file is dated like the rest of the database, not like right now:
+# dpkg writes a package's .list when it unpacks that package, so it is
+# never newer than the status file written at the end of the same run,
+# and one no upgrade has touched keeps the install's date (VM 940).
+_lt = int(S.run("stat -c %Y /var/lib/dpkg/info/adduser.list").strip())
+_st = int(S.run("stat -c %Y /var/lib/dpkg/status").strip())
 check("a .list is dated with the dpkg database, not with now",
-      S.run("stat -c %y /var/lib/dpkg/info/adduser.list").strip(),
-      S.run("stat -c %y /var/lib/dpkg/status").strip(),
+      (_lt <= _st, _lt < time.time() - 86400), (True, True),
       "a 55-day-old box whose package lists were written this second "
       "has answered the question by itself")
+_ul = int(S.run("stat -c %Y $(ls -t /var/lib/dpkg/info/*.list | "
+                "head -1)").strip())
+check("...and a package's .list moves with its own unpack, not the "
+      "last run's", _lt < _ul <= _st, True,
+      "the newest .list is a package an unattended run upgraded; adduser "
+      "was not")
 
 # ------------------------------------------------ the exported copy
 # The tree the real fastfetch/htop/btop read. Exported once and skipped
@@ -118,7 +134,8 @@ try:
 
     exported = os.path.join(tmp, "var/lib/dpkg/status")
     check("the exported dpkg status is the one this box has",
-          open(exported, encoding="latin-1").read().count("\nPackage: ") + 1,
+          open(exported, encoding="latin-1").read().count(
+              "Status: install ok installed"),
           len(installed),
           "fastfetch counts packages out of this file, and read 186 "
           "while dpkg -l on the same box said 190")
@@ -137,7 +154,7 @@ try:
         check("...and the marker moved with it",
               marker_of(tmp) != before, True)
         n_after = (open(exported, encoding="latin-1").read()
-                   .count("\nPackage: ") + 1)
+                   .count("Status: install ok installed"))
         check("...and the exported status has the new package",
               n_after, len(installed) + 1)
     finally:

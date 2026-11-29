@@ -242,12 +242,15 @@ def main():
     check("www-data is not in the sudo group", "27(sudo)" not in w.run("id"))
     w._err.clear()
     w.run("sudo whoami")
+    # sudo authenticates before it consults sudoers, so over an exec
+    # channel a non-sudoer gets the password question first (trixie,
+    # measured 2026-11-23 as www-data and as a fresh account).
     check("sudo refuses www-data with the real message",
-          "not in the sudoers file" in "".join(w._err), "".join(w._err)[:70])
+          "a password is required" in "".join(w._err), "".join(w._err)[:70])
     w._err.clear()
     w.run("sudo -l")
     check("sudo -l refuses www-data too",
-          "may not run sudo" in "".join(w._err), "".join(w._err)[:70])
+          "a password is required" in "".join(w._err), "".join(w._err)[:70])
     check("www-data still cannot read shadow",
           not w.run("head -1 /etc/shadow").strip())
 

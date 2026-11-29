@@ -65,9 +65,10 @@ def eq(name, got, want):
 # (name, size, mode) straight off `ls -la /boot` on the real image.
 BOOT_FILES = [
     ("System.map-" + K, 83, "644"),
-    ("config-" + K, 132555, "644"),
-    ("initrd.img-" + K, 18240555, "644"),
-    ("vmlinuz-" + K, 11704256, "644"),
+    # 6.12.118's, as VM 940's /boot has them (refdiff 94).
+    ("config-" + K, 132819, "644"),
+    ("initrd.img-" + K, 18689096, "644"),
+    ("vmlinuz-" + K, 11745216, "644"),
 ]
 
 
@@ -167,7 +168,8 @@ def t_dpkg_l_is_sorted():
     """dpkg-query sorts by name; a second tuple concatenated on did not."""
     s = sh()
     out, _ = run(s, "dpkg -l | awk 'NR>5{print $2}'")
-    names = out.split()
+    # A Multi-Arch: same name carries :amd64, and dpkg sorts on the name.
+    names = [n.split(":")[0] for n in out.split()]
     eq("dpkg -l sorted by package name", names, sorted(names))
     check("dpkg -l is not empty", len(names) > 60, str(len(names)))
 
@@ -183,7 +185,9 @@ def t_esp_agrees_everywhere():
     out, _ = run(s, "grep ' /boot/efi ' /proc/mounts")
     check("/proc/mounts has the ESP", "/dev/sda15" in out, out[:70])
     out, _ = run(s, "grep /boot/efi /etc/fstab")
-    check("/etc/fstab has the ESP", "/dev/sda15" in out, out[:70])
+    check("/etc/fstab has the ESP, by PARTUUID as the image writes it",
+          ("PARTUUID=%s /boot/efi vfat" % fs.partuuid_of("/dev/sda15"))
+          in out, out[:70])
     out, _ = run(s, "mount | grep /boot/efi")
     check("mount lists the ESP", "type vfat" in out, out[:70])
     # These three used to disagree with the three above.
@@ -285,7 +289,9 @@ def t_cmdline_points_at_a_real_kernel():
 def t_grub_config_is_coherent():
     s = sh()
     out, _ = run(s, "stat -c %s /boot/grub/grub.cfg")
-    eq("grub.cfg size", out.strip(), "5959")
+    # update-grub's own file for this box's one kernel (the guest's, with
+    # three kernels, is 10481 bytes; batch 46) -- no padding.
+    eq("grub.cfg size", out.strip(), str(len(fs._grub_cfg())))
     out, _ = run(s, "stat -c %s /boot/grub/grubenv")
     eq("grubenv is one block", out.strip(), "1024")
     out, _ = run(s, "grep -c '^' /boot/grub/grubenv")
@@ -315,9 +321,9 @@ def t_blob_reads_are_stable():
     eq("blob md5 stable across filesystems", a, c)
     # And the declared size has to be the size actually delivered.
     out, _ = run(s, "wc -c < /boot/vmlinuz-" + K)
-    eq("blob delivers its declared size", out.strip(), "11704256")
+    eq("blob delivers its declared size", out.strip(), "11745216")
     out, _ = run(s, "wc -c < /boot/initrd.img-" + K)
-    eq("initrd delivers its declared size", out.strip(), "18240555")
+    eq("initrd delivers its declared size", out.strip(), "18689096")
 
 
 def t_dmesg_describes_the_hardware_the_box_claims():
@@ -513,12 +519,13 @@ def t_kernel_config_is_the_real_one():
     path = "/boot/config-" + fs.KERNEL
     body, rc = run(s, "cat %s" % path)
     eq("the config reads", rc, 0)
-    eq("...at the length the real one has", len(body), 132555)
+    # 6.12.118's: 6.12.101's plus the diff VM 940's two configs show.
+    eq("...at the length the real one has", len(body), 132819)
     lines = body.split("\n")
     eq("no option is written =n, which kconfig never emits",
        [l for l in lines if l.endswith("=n")], [])
     check("disabled options use the form kconfig does write",
-          body.count("is not set") == 1253, body.count("is not set"))
+          body.count("is not set") == 1254, body.count("is not set"))
     # Not "no numeric suffix": real symbols carry them -- CONFIG_X86_64,
     # CONFIG_HZ_250, CONFIG_SERIAL_8250 -- and the reference has 14 with
     # four digits or more. The generated ones were random draws from

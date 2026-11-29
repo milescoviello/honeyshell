@@ -110,7 +110,8 @@ CHECKS, FAILS = [], []
 # with that package installed in debian:trixie.
 FIXED = [
     ("gdb", "gdb", "GNU gdb (Debian 16.3-1) 16.3"),
-    ("rsync", "rsync", "rsync  version 3.4.1  protocol version 32"),
+    # 3.5.0 since F265 installs VM 940's rsync (refdiff batch 28).
+    ("rsync", "rsync", "rsync  version 3.5.0  protocol version 32"),
     ("screen", "screen", "Screen version 4.09.01 (GNU) 20-Aug-23"),
 ]
 
@@ -123,14 +124,16 @@ CORRECT = [
     ("net-tools", "netstat", "net-tools 2.10"),
     ("strace", "strace", "strace -- version 6.13"),
     ("git", "git", "git version 2.47.3"),
+    # The cloud image's vim (2:9.1.1230-2+deb13u2), as VM 940 answers
+    # (refdiff batch 41): installed with the image now, not from apt.
     ("vim", "vim",
-     "VIM - Vi IMproved 9.1 (2024 Jan 02, compiled May 23 2025 00:48:59)"),
+     "VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)"),
 ]
 
 # What dpkg must say, so the binary and the package database agree.
 PKG_VERSION = [
     ("gdb", "16.3-1"),
-    ("rsync", "3.4.1+ds1-5+deb13u4"),
+    ("rsync", "3.5.0+ds1-0+deb13u2"),
     ("screen", "4.9.1-3"),
     # Both of these were wrong, and both are quoted inside a body this
     # suite pins: socat prints its upstream version in its banner, and
@@ -289,7 +292,6 @@ FLAG_BODIES = [
     ("lsof", "lsof", "--version", "", LSOF_LONG, 1),
     ("lsof", "lsof", "-v", "", LSOF_v, 0),
     ("tmux", "tmux", "--version", "", TMUX_LONG, 1),
-    ("vim", "vim", "-V", "", VIM_V_ERR, 1),
 ]
 
 for pkg, binary, flag, w_out, w_err, w_rc in FLAG_BODIES:
@@ -306,6 +308,20 @@ for pkg, binary, flag, w_out, w_err, w_rc in FLAG_BODIES:
           "form lands in the stub answerer; those two generators have "
           "disagreed about the same binary before")
 
+# vim -V: the trace of what it sourced, on stdout, cut at its -- More --
+# prompt, and the two warnings on stderr (VM 940, batch 41). The files it
+# sources are the image's now, so the trace is no longer a gap; only the
+# directory vim made for its glob differs from run to run.
+import re as _re                                                # noqa: E402
+_VTRACE = _re.compile(_re.escape(fs.clouddata.VIM_V_TRACE).replace(
+    _re.escape("{tmp}"), "v[A-Za-z0-9]{6}") + r"\Z", _re.S)
+for _form in ("vim -V", "/usr/bin/vim -V"):
+    out, err, rc = streams("vim", _form)
+    check("%s -> the sourcing trace on stdout" % _form,
+          bool(_VTRACE.match(out)), True, "932 bytes, 26 lines on the guest")
+    check("%s -> the two warnings on stderr" % _form, err, VIM_V_ERR)
+    check("%s -> rc" % _form, rc, 1)
+
 # ================================ the long bodies, pinned by shape
 # (package, binary, flag, stream, bytes, lines, first, last, an interior
 # line). Byte and line counts are what catch a body cut short, which is
@@ -320,12 +336,12 @@ SHAPES = [
      "  #define WITH_DEFAULT_IPV 4",
      "  #define WITH_TUN 1"),
     ("vim", "vim", "--version", "stdout", 3243, 47,
-     "VIM - Vi IMproved 9.1 (2024 Jan 02, compiled May 23 2025 00:48:59)",
+     "VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)",
      "Linking: gcc -Wl,-z,relro -Wl,-z,now -Wl,--as-needed -o vim -lm "
      "-ltinfo -lselinux -lsodium -lacl -lattr -lgpm ",
      "Huge version without GUI.  Features included (+) or not (-):"),
-    ("rsync", "rsync", "--version", "stdout", 850, 20,
-     "rsync  version 3.4.1  protocol version 32",
+    ("rsync", "rsync", "--version", "stdout", 862, 21,
+     "rsync  version 3.5.0  protocol version 32",
      "General Public Licence for details.",
      "Checksum list:"),
     ("gdb", "gdb", "--version", "stdout", 278, 5,
@@ -337,11 +353,11 @@ SHAPES = [
      "Optional features enabled: stack-trace=libunwind stack-demangle "
      "m32-mpers mx32-mpers",
      "Copyright (c) 1991-2025 The strace developers <https://strace.io>."),
-    ("tcpdump", "tcpdump", "-V", "stderr", 660, 13,
+    ("tcpdump", "tcpdump", "-V", "stderr", 661, 13,
      "tcpdump: option requires an argument -- 'V'",
      "\t\t[ -z postrotate-command ] [ -Z user ] [ expression ]",
      "libpcap version 1.10.5 (with TPACKET_V3)"),
-    ("tcpdump", "tcpdump", "--version", "stdout", 117, 4,
+    ("tcpdump", "tcpdump", "--version", "stdout", 118, 4,
      "tcpdump version 4.99.5",
      "64-bit build, 64-bit time_t",
      "libpcap version 1.10.5 (with TPACKET_V3)"),

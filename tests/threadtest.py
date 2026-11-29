@@ -72,6 +72,9 @@ for line in run(s, "ps -eo pid,pcpu,stat,comm --no-headers").splitlines():
     f = line.split(None, 3)
     if len(f) < 4 or not f[0].isdigit():
         continue
+    # The ps itself, listed as a real ps lists it, gone before /proc is read.
+    if f[3] == "ps" and f[2].startswith("R"):
+        continue
     try:
         rows.append((int(f[0]), float(f[1]), f[2], f[3]))
     except ValueError:
@@ -251,7 +254,9 @@ check("the tid is not in ls /proc",
       run(T, "ls /proc | grep -c '^%s$'" % _tid).strip(), "0")
 _nproc = run(T, "ls -d /proc/[0-9]* | wc -l").strip()
 check("ls /proc, ps -e and /proc/loadavg agree on the process count",
-      [run(T, "ps -e --no-headers | wc -l").strip(), _nproc],
+      # ps's view less its own pipeline (ps and wc), which a real ps lists
+      # and /proc, read a command later, no longer holds.
+      [str(int(run(T, "ps -e --no-headers | wc -l").strip()) - 2), _nproc],
       [_nproc, _nproc])
 check("ps -eL counts thread rows, and it is more than the processes",
       int(run(T, "ps -eL --no-headers | wc -l").strip()) > int(_nproc), True)
@@ -274,11 +279,18 @@ check("...where ps -L names it LWP",
 check("ps -T's second column is the thread id",
       run(T, "ps -o pid,spid --no-headers -T -p %s" % _pid).split()[1], _pid)
 # ...and the process views stay process views.
+# Each count less its own pipeline (ps and wc), which ps lists as a real
+# one does and which /proc, read a command earlier, never held.
+def _less_pipe(n):
+    return str(int(n.strip()) - 2)
+
+
 check("ps -e still counts processes, not threads",
-      run(T, "ps -e --no-headers | wc -l").strip(), _nproc)
-check("ps aux too", run(T, "ps aux --no-headers | wc -l").strip(), _nproc)
+      _less_pipe(run(T, "ps -e --no-headers | wc -l")), _nproc)
+check("ps aux too", _less_pipe(run(T, "ps aux --no-headers | wc -l")),
+      _nproc)
 check("ps -ejH is a hierarchy, not a thread list",
-      run(T, "ps -ejH --no-headers | wc -l").strip(), _nproc,
+      _less_pipe(run(T, "ps -ejH --no-headers | wc -l")), _nproc,
       "-H is hierarchy and bare H is threads; they are different options")
 
 for f in FAILS:

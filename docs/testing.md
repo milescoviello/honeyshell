@@ -1,7 +1,7 @@
 # Testing
 
-There is more test than implementation here: 70,137 lines across 237 suites
-against 60,239 lines of emulator. That ratio is the point, not an accident —
+There is more test than implementation here: 92,939 lines across 344 suites
+against 93,678 lines of emulator. That ratio is the point, not an accident —
 see [design.md](design.md) for why.
 
 ## Running them
@@ -74,23 +74,21 @@ can be traced to which reference.
 
 ## Known failures
 
-`run-suites.sh` should report exactly **one** failure on a Debian 13 host, and
-it is a real difference rather than a flake:
+None: `run-suites.sh` should report no failures on a Debian 13 host.
 
-- `scripttest.py` — 420 of its 423 cases match. The three that do not are
-  uncaught exceptions under `python3 -c` (a `NameError`, a
-  `ModuleNotFoundError` and an `EOFError`), where Python 3.13.5 formats the
-  traceback differently from this emulator.
+`scripttest.py` was the listed one until v0.4.0 — three uncaught exceptions
+under `python3 -c` (a `NameError`, a `ModuleNotFoundError` and an `EOFError`)
+that Python 3.13.5 formats differently. The emulation now formats them as
+3.13 does, and all 423 cases match.
 
-`run-suites.sh` tolerates that one **by name** and reports it as `KNOWN`, so
-CI stays green without the failure being hidden. An unexpected failure still
-turns the build red, and `KNOWN_FAILURES= ./run-suites.sh` tolerates nothing.
-Skipping the suite instead would hide the 420 cases it checks, which is why it
-is listed rather than disabled.
+The mechanism stays: a suite named in `KNOWN_FAILURES` is tolerated **by
+name** and reported as `KNOWN`, so CI stays green without the failure being
+hidden, while an unexpected failure still turns the build red. Listing a
+suite there, rather than skipping it, keeps every case it does pass checked.
 
-This is a good illustration of why CI runs in `debian:trixie`: on a host with
-Python 3.12 those three cases match, because 3.12 formats them the same way
-this emulator does. The difference only exists against the Python that
+It was a good illustration of why CI runs in `debian:trixie`: on a host with
+Python 3.12 those three cases matched all along, because 3.12 formats them
+differently from 3.13. A difference like that only exists against the Python
 Debian 13 actually ships.
 
 The previously listed failure, `awktest.py`'s `gsub(/a/, "\\&")`, is fixed:

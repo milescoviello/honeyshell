@@ -1,3 +1,8 @@
+
+# Allow direct execution from any working directory.
+import sys as _suite_sys
+from pathlib import Path as _suite_path
+_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 #!/usr/bin/env python3
 r"""grep's colour, and the terminal signal that decides it.
 
@@ -23,11 +28,6 @@ an SGR plus \e[K, so a colour survives a line-clear:
 name alone, -v has nothing to highlight, and a context line pulled in by
 -A is left plain.
 """
-
-# Allow direct execution from any working directory.
-import sys as _suite_sys
-from pathlib import Path as _suite_path
-_suite_sys.path.insert(0, str(_suite_path(__file__).resolve().parent.parent))
 import sys
 
 import fakeshell as F

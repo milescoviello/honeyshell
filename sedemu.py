@@ -19,6 +19,8 @@ through the caller's VFS, never the real filesystem.
 
 import re
 
+import regexguard
+
 __all__ = ["run_sed", "SedError"]
 
 
@@ -41,7 +43,12 @@ def _escape_l(text):
 
 
 class SedError(Exception):
-    pass
+    """A script error. `pos`, when known, is the 0-based index GNU sed
+    reports (as pos + 1); otherwise it reports the end of the script."""
+
+    def __init__(self, msg, pos=None):
+        Exception.__init__(self, msg)
+        self.pos = pos
 
 
 # --------------------------------------------------------------------------
@@ -125,8 +132,15 @@ def to_python_re(pattern, extended):
 
 
 def _compile(pattern, extended, flags=0):
+    py = to_python_re(pattern, extended)
+    # An attacker's regex: refuse the backtracking-forever shapes before C
+    # `re` sees them, or one `sed -E 's/(a+)+c//'` freezes every session in
+    # the process (regexguard explains). GNU sed's own wording for a regex it
+    # will not take.
+    if regexguard.catastrophic(py, flags):
+        raise SedError("Invalid preceding regular expression")
     try:
-        return re.compile(to_python_re(pattern, extended), flags)
+        return re.compile(py, flags)
     except re.error as exc:
         raise SedError("invalid regex: %s" % exc)
 
@@ -294,7 +308,7 @@ class _ScriptParser:
         while not self.eof() and self.s[self.i] in " \t":
             self.i += 1
 
-    def _delimited(self, delim):
+    def _delimited(self, delim, cmd="s"):
         buf, esc = [], False
         while not self.eof():
             ch = self.s[self.i]
@@ -307,11 +321,12 @@ class _ScriptParser:
                 self.i += 1
                 return "".join(buf)
             elif ch == "\n":
-                raise SedError("unterminated command")
+                raise SedError("unterminated `%s' command" % cmd)
             else:
                 buf.append(ch)
             self.i += 1
-        raise SedError("unterminated command")
+        # GNU sed 4.9: "unterminated `s' command" / "`y' command"
+        raise SedError("unterminated `%s' command" % cmd)
 
     def subst(self):
         if self.eof():
@@ -352,7 +367,9 @@ class _ScriptParser:
             elif c in " \t":
                 pass
             else:
-                raise SedError("unknown option to `s': %s" % c)
+                # GNU sed names neither the flag nor the end of the
+                # script: "char 7: unknown option to `s'" for s/a/b/c/.
+                raise SedError("unknown option to `s'", self.i)
             self.i += 1
         # The delimiter is escaped inside the pattern; unescape it now.
         if delim != "/":
@@ -364,8 +381,8 @@ class _ScriptParser:
     def translit(self):
         delim = self.s[self.i]
         self.i += 1
-        src = self._delimited(delim)
-        dst = self._delimited(delim)
+        src = self._delimited(delim, "y")
+        dst = self._delimited(delim, "y")
         unesc = lambda t: (t.replace("\\n", "\n").replace("\\t", "\t")
                            .replace("\\\\", "\\").replace("\\" + delim, delim))
         src, dst = unesc(src), unesc(dst)
@@ -779,7 +796,8 @@ def run_sed(script, lines, quiet=False, extended=False, hooks=None):
     try:
         cmds = _ScriptParser(script, extended).parse()
     except SedError as exc:
-        return "", "sed: -e expression #1, char %d: %s\n" % (len(script), exc), 1
+        return "", "sed: -e expression #1, char %d: %s\n" % (
+            len(script) if exc.pos is None else exc.pos + 1, exc), 1
     except RecursionError:
         return "", "sed: script too deeply nested\n", 1
     machine = _Sed(cmds, quiet, hooks)

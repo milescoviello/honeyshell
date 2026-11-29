@@ -136,7 +136,11 @@ def main():
         check("%s is a process list, not a thread list" % cmd,
               len(out), len(flat),
               "dashed -H is hierarchy; bare H is threads")
-        indented = [l for l in out[1:] if re.match(r"^\s*\d+ \S+\s+\S+\s{2,}\S", l)]
+        # -j adds PGID and SID before TTY (pve-ultra: PID PGID SID TTY TIME
+        # CMD), so its rows have two more fields before the indent.
+        _pre = r"^\s*\d+ +\d+ +\d+ \S+\s+\S+" if "j" in cmd else \
+            r"^\s*\d+ \S+\s+\S+"
+        indented = [l for l in out[1:] if re.match(_pre + r"\s{2,}\S", l)]
         check("%s indents the children" % cmd, len(indented) > 100, True,
               len(indented))
 
@@ -147,8 +151,9 @@ def main():
     # -- a child never precedes its parent --------------------------------
     order = {}
     seen_order = []
+    # j's first column is PPID; the pid is the second.
     for i, l in enumerate(run("ps axjf").splitlines()[1:]):
-        m = re.match(r"\s*(\d+)\s", l)
+        m = re.match(r"\s*\d+\s+(\d+)\s", l)
         if m:
             order[int(m.group(1))] = i
             seen_order.append(int(m.group(1)))

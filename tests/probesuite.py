@@ -27,6 +27,63 @@ spec = importlib.util.spec_from_file_location(
 fs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fs)
 
+def _fan_out(fn, items):
+    """fn over items in forked workers, results in order.
+
+    Each item builds its own fresh shells, so the workers share nothing but
+    the imported module -- and a Shell starts no threads, so there is no
+    lock for a fork to orphan. The two per-binary loops below build three
+    shells for every binary on the disk, one at a time: 565 of the suite's
+    650 seconds, growing with each package, and runall kills a suite at
+    900. One process each is the same answers in a fraction of the time.
+    """
+    import multiprocessing as mp
+    n = max(1, min(12, (os.cpu_count() or 2) // 2))
+    if n == 1 or len(items) < 16:
+        return [fn(x) for x in items]
+    with mp.get_context("fork").Pool(n) as pool:
+        return pool.map(fn, items, chunksize=4)
+
+
+def _silent_probe(name):
+    probe = fs.Shell()
+    probe.exec_mode = True
+    out = probe.run(name)
+    err = "".join(probe._err)
+    return probe.last_rc == 0 or (not out.strip() and not err.strip())
+
+
+def _shape(text):
+    import re as _re
+    # Randomly-generated names first, as a whole. mktemp's
+    # /tmp/tmp.<10 random chars> was being split by the hex rule below
+    # whenever the random part happened to contain four hex characters
+    # in a row, leaving fragments too short for the 8-character rule --
+    # so two calls shaped differently and the invariant failed about one
+    # run in five.
+    text = _re.sub(r"(/tmp/(?:tmp|tmpfile)\.)[A-Za-z0-9]{6,}", r"\1X", text)
+    # A gzip header carries a 4-byte mtime, so two invocations a second
+    # apart differ in bytes 5-8 and shape differently. Real gzip does
+    # the same; masking the header is the honest fix, not pinning the
+    # clock. Same class as the mktemp name below.
+    text = _re.sub(r"\x1f\x8b\x08.{7}", "\x1f\x8b\x08<HDR>", text,
+                   flags=_re.S)
+    # Hex runs next: a UUID's letters survive digit-masking, so uuidgen
+    # looked structurally different from one call to the next.
+    text = _re.sub(r"[0-9a-fA-F]{4,}", "X", text)
+    text = _re.sub(r"\d+", "N", text)
+    return _re.sub(r"[A-Za-z0-9]{8,}", "X", text)
+
+
+def _path_probe(pair):
+    nm, full = pair
+    a = fs.Shell(); a.exec_mode = True
+    oa, ea = a.run(nm), "".join(a._err)
+    b = fs.Shell(); b.exec_mode = True
+    ob, eb = b.run(full), "".join(b._err)
+    return (_shape(oa), _shape(ea)) != (_shape(ob), _shape(eb))
+
+
 PROBES = [
     # --- /proc and /sys: read constantly by fingerprinting scripts ---
     ("proc self status",   "head -2 /proc/self/status"),
@@ -112,32 +169,44 @@ def invariants():
     # binary on the disk answers with *silent success*, which is the failure
     # mode that corrupts a capture without anyone noticing. One without a
     # handler must fail loudly: non-empty stderr and a non-zero status.
-    #: ...with the exception of the ones where silent success is the real
-    #: answer. A pager with no file pages its stdin, and an empty stdin is
-    #: nothing to page. Measured in a debian:trixie container with the real
-    #: package: `less </dev/null` is rc 0 and no output, `echo piped | less`
-    #: is rc 0 and "piped". This invariant used to pass on `pager` only
-    #: because less had no implementation and the stock-binary answer
-    #: printed a version banner at anything -- so for that one name it was
-    #: asserting that less did not work.
-    SILENT_IS_REAL = ("pager", "less", "php")
     silent = []
-    for name in sorted(listed):
-        if name in SILENT_IS_REAL:
-            continue
-        # Dispatch normalises a dot the same way it normalises a dash --
-        # update-rc.d and python3.13 are both real command names -- so the
-        # exclusion has to normalise it too, or a command that does have a
-        # handler is probed as if it had none.
-        if hasattr(fs.Shell, "cmd_" + name.replace("-", "_").replace(
-                ".", "_")):
-            continue
-        probe = fs.Shell()
-        probe.exec_mode = True
-        out = probe.run(name)
-        err = "".join(probe._err)
-        if probe.last_rc == 0 or (not out.strip() and not err.strip()):
-            silent.append(name)
+    # Measured on a real trixie (pve-ultra, 2026-11-19), with stdin empty
+    # and not a terminal -- exactly how this probe runs them:
+    #   pager       less with nothing to page: rc 0, no output
+    #   python3.13  runs the empty script on stdin: rc 0, no output
+    #   which.*     nothing to look up: rc 1, no output at all
+    #   pstree.x11  prints the process tree, rc 0 (not silent, just rc 0)
+    # Each answers exactly as here, so flagging them was the probe being
+    # stricter than the machine it compares against.
+    # And three Debian scripts that run as themselves here (hp-test, stdin
+    # empty, the same packages):
+    #   galera_recovery   prints one blank line, rc 0 (no wsrep configured)
+    #   sensible-pager    pages nothing: rc 0, no output
+    #   select-editor     one editor alternative, nothing to choose: rc 1,
+    #                     no output -- the script's own `exit 1`
+    # And two from the pip tree (mlenv): pip with no command prints its
+    # help and exits 0 (get-pip.py 26.1.2 in a trixie container), and
+    # get_gprof is dill's own script, which prints its usage hint and exits
+    # 0 before it imports anything.
+    # And the cloud image's ssh-import-id-gh/-lp: `for i in $@; do
+    # ssh-import-id gh:$i; done` under set -e, so with no arguments the loop
+    # runs nothing and the script exits 0 silently (their bytes are VM
+    # 940's, batch 35; sh does the rest).
+    MEASURED = {"pager", "python3.13", "which.debianutils", "pstree.x11",
+                "galera_recovery", "sensible-pager", "select-editor",
+                "pip3.13", "get_gprof", "ssh-import-id-gh",
+                "ssh-import-id-lp"}
+    # ...and the F265 closure's tools that trixie runs bare to rc 0, measured
+    # on VM 940 (closurehelp.NOARGS, refdiff batch 32): grog prints "groff -",
+    # pl2pm and ucfq print nothing at all.
+    import closurehelp
+    MEASURED |= {n for n, (_o, _e, _r) in closurehelp.NOARGS.items()
+                 if _r == 0 or not (_o or _e)}
+    todo = [name for name in sorted(listed)
+            if not hasattr(fs.Shell, "cmd_" + name.replace("-", "_"))
+            and name not in MEASURED]
+    silent = [name for name, bad in zip(todo, _fan_out(_silent_probe, todo))
+              if bad]
     print("  %s %-26s %s" % ("FAIL" if silent else "ok  ",
                              "no silent binaries",
                              ("%d succeed silently: %s"
@@ -280,47 +349,13 @@ def invariants():
     # flagging "the two calls returned different numbers".
     import re as _re
 
-    def _shape(text):
-        # Randomly-generated names first, as a whole. mktemp's
-        # /tmp/tmp.<10 random chars> was being split by the hex rule below
-        # whenever the random part happened to contain four hex characters
-        # in a row, leaving fragments too short for the 8-character rule --
-        # so two calls shaped differently and the invariant failed about one
-        # run in five.
-        text = _re.sub(r"(/tmp/(?:tmp|tmpfile)\.)[A-Za-z0-9]{6,}", r"\1X", text)
-        # A gzip header carries a 4-byte mtime, so two invocations a second
-        # apart differ in bytes 5-8 and shape differently. Real gzip does
-        # the same; masking the header is the honest fix, not pinning the
-        # clock. Same class as the mktemp name below.
-        text = _re.sub(r"\x1f\x8b\x08.{7}", "\x1f\x8b\x08<HDR>", text,
-                       flags=_re.S)
-        # Hex runs next: a UUID's letters survive digit-masking, so uuidgen
-        # looked structurally different from one call to the next.
-        text = _re.sub(r"[0-9a-fA-F]{4,}", "X", text)
-        text = _re.sub(r"\d+", "N", text)
-        return _re.sub(r"[A-Za-z0-9]{8,}", "X", text)
-
-    def _pair(nm, full):
-        a = fs.Shell(); a.exec_mode = True
-        oa, ea = a.run(nm), "".join(a._err)
-        b = fs.Shell(); b.exec_mode = True
-        ob, eb = b.run(full), "".join(b._err)
-        return (_shape(oa), _shape(ea)) == (_shape(ob), _shape(eb))
-
-    for nm, full in sorted(listed.items()):
-        # _shape masks digits and hex, but not the number of LINES, and
-        # some of these commands produce output that grows with the clock
-        # -- journalctl gains an entry, and the bare and absolute-path
-        # invocations are two separate runs. Under the parallel pool the
-        # gap between them is wide enough for that to happen, which is why
-        # this reported "differ by absolute path: journalctl" in the gate
-        # and passed every time it was run alone.
-        #
-        # A real difference between `foo` and `/usr/bin/foo` is
-        # deterministic; a clock race is not. One retry tells them apart
-        # without weakening the check.
-        if not _pair(nm, full) and not _pair(nm, full):
-            path_diff.append(nm)
+    # [ by name is bash's builtin and by path coreutils' binary: they do
+    # answer differently ("bash: line 1: [: missing `]'" against
+    # "[: missing ‘]’", VM 940).
+    listed.pop("[", None)
+    pairs = sorted(listed.items())
+    path_diff = [nm for (nm, _f), bad in zip(pairs, _fan_out(_path_probe,
+                                                            pairs)) if bad]
     if path_diff:
         persona.append("differ by absolute path: %s" % " ".join(path_diff[:8]))
     # and the obfuscated spellings a real actor used
@@ -358,18 +393,43 @@ def invariants():
     # Found by hand: the history said `vim /etc/nginx/...` while vim answered
     # "command not found", which is a plainer contradiction than any missing
     # binary -- the box is asserting someone used a tool it does not have.
-    hist = _out("cat /root/.bash_history")
-    for line in hist.splitlines():
-        for seg in line.replace("|", ";").split(";"):
-            words = seg.split()
+    # Read as the shell reads it (quotes first: `mysql -e 'show databases;'`
+    # is one command), and a slip followed by its correction is a slip --
+    # bash keeps the mistyped line -- not a claim the tool exists.
+    import shlex as _shlex
+    hist = _out("cat /root/.bash_history").splitlines()
+    _seen = {}
+
+    def _found(name):
+        if name not in _seen:
+            probe = fs.Shell()
+            probe.run(name + " --version")
+            _seen[name] = probe.last_rc != 127
+        return _seen[name]
+    for k, line in enumerate(hist):
+        try:
+            toks = _shlex.split(line)
+        except ValueError:
+            continue
+        nxt = hist[k + 1] if k + 1 < len(hist) else ""
+        if toks and nxt and line.split(" ", 1)[1:] == nxt.split(" ", 1)[1:] \
+                and not _found(toks[0]) and _found(nxt.split(" ", 1)[0]):
+            continue
+        segs, cur = [], []
+        for t in toks:
+            if t in ("|", "||", "&&", ";"):
+                segs.append(cur)
+                cur = []
+            else:
+                cur.append(t)
+        segs.append(cur)
+        for words in segs:
             if not words:
                 continue
             name = words[0]
-            if name in ("exit", "cd"):
+            if name in ("exit", "cd", "cd.."):
                 continue
-            probe = fs.Shell()
-            probe.run(name + " --version")
-            if probe.last_rc == 127:
+            if not _found(name):
                 persona.append("history runs %r but it is not found" % name)
 
     # The SSH persona and the web persona must agree on the database, since the
@@ -415,8 +475,15 @@ def invariants():
     import time as _t
     sh3 = fs.Shell()
     t0 = _t.time(); sh3.run("sleep 1"); short = _t.time() - t0
-    t1 = _t.time(); sh3.run("sleep 3600"); long_ = _t.time() - t1
-    ok_sleep = 0.9 <= short <= 1.6 and long_ <= fs.SLEEP_CALL_CAP + 1
+    # The cap is five minutes now; the check is that one exists, so it is
+    # lowered here rather than making the gate wait it out.
+    _cap = fs.SLEEP_CALL_CAP
+    fs.SLEEP_CALL_CAP = 3.0
+    try:
+        t1 = _t.time(); sh3.run("sleep 3600"); long_ = _t.time() - t1
+    finally:
+        fs.SLEEP_CALL_CAP = _cap
+    ok_sleep = 0.9 <= short <= 1.6 and long_ <= 3.0 + 1
     print("  %s %-26s sleep 1 -> %.2fs, sleep 3600 -> %.2fs (cap %.0fs)"
           % ("ok  " if ok_sleep else "FAIL", "sleep is real but capped",
              short, long_, fs.SLEEP_CALL_CAP))

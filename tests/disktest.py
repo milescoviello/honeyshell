@@ -237,21 +237,27 @@ def t_the_superblock_closes_with_statfs():
     check("block count minus overhead is what statfs counts",
           blocks - over == st["total"],
           "%d - %d != %d" % (blocks, over, st["total"]))
-    check("free blocks is statfs's free", int(d["Free blocks"]) == st["free"],
-          "%s vs %d" % (d["Free blocks"], st["free"]))
-    check("free inodes is statfs's free inodes",
-          int(d["Free inodes"]) == st["ifree"],
-          "%s vs %d" % (d["Free inodes"], st["ifree"]))
+    # A mounted ext4's superblock trails statfs: VM 940 said 4775572 free
+    # blocks and 1269819 inodes where statfs and e2fsck counted 4772347
+    # and 1269807 (refdiff 56-57). Ahead, never behind, and by a little.
+    _lag = int(d["Free blocks"]) - st["free"]
+    check("free blocks trail statfs's free, a little",
+          0 < _lag < 10000, "%s vs %d" % (d["Free blocks"], st["free"]))
+    _ilag = int(d["Free inodes"]) - st["ifree"]
+    check("free inodes trail statfs's free inodes, a little",
+          0 < _ilag < 100, "%s vs %d" % (d["Free inodes"], st["ifree"]))
     check("inode count is statfs's inode total",
           int(d["Inode count"]) == st["itotal"],
           "%s vs %d" % (d["Inode count"], st["itotal"]))
-    # The reserve is the only reason Used and Available do not add up.
-    check("the reserved count is exactly the free-minus-available gap",
-          int(d["Reserved block count"]) == st["free"] - st["avail"],
+    # The reserve and ext4's own min(2%, 4096) clusters are the only
+    # reasons Used and Available do not add up: VM 940's Available is free
+    # - reserved - 4096 to the block (refdiff 56).
+    check("the reserved count plus 4096 is the free-minus-available gap",
+          int(d["Reserved block count"]) + 4096 == st["free"] - st["avail"],
           "%s vs %d" % (d["Reserved block count"], st["free"] - st["avail"]))
     row = dfrow("df -k /")
     check("...which is also the size df leaves unaccounted",
-          int(d["Reserved block count"]) * 4
+          (int(d["Reserved block count"]) + 4096) * 4
           == int(row[1]) - int(row[2]) - int(row[3]),
           "%s*4 vs %d" % (d["Reserved block count"],
                           int(row[1]) - int(row[2]) - int(row[3])))
@@ -280,10 +286,16 @@ def t_the_e2fs_tools_refuse_what_they_cannot_read():
           err.splitlines()[:1] == ["dumpe2fs 1.47.2 (1-Jan-2025)"], err[:50])
     # Same superblock, but tune2fs prefixes its own banner on stdout and
     # dumpe2fs does not, so compare the fields rather than the raw streams.
+    # dumpe2fs -h goes on to the journal's header and a blank line; the
+    # superblock part is tune2fs's, line for line (VM 940, refdiff 55).
+    _sbpart = out.split("Journal features:")[0]
     check("and the same superblock tune2fs printed",
-          out == "".join(
+          _sbpart == "".join(
               l + "\n" for l in R("tune2fs -l /dev/sda1")[0].splitlines()
               if not l.startswith("tune2fs ")), "differs")
+    check("then the journal's header",
+          "Total journal size:       64M\n" in out and out.endswith("\n\n"),
+          out[-120:])
     # ...and they agree whatever the gap between the two calls. "Last write
     # time" was rendered from the clock at the moment of asking, so the two
     # readers of one superblock disagreed whenever the calls straddled a
@@ -294,7 +306,8 @@ def t_the_e2fs_tools_refuse_what_they_cannot_read():
     _a = [l for l in R("tune2fs -l /dev/sda1")[0].splitlines()
           if not l.startswith("tune2fs ")]
     _t.sleep(1.2)
-    _b = R("dumpe2fs -h /dev/sda1")[0].splitlines()
+    _b = R("dumpe2fs -h /dev/sda1")[0].split(
+        "Journal features:")[0].splitlines()
     check("the two readers agree across a second boundary",
           set(_a) == set(_b), repr(sorted(set(_a) ^ set(_b))[:2]))
     # s_wtime is a stored field: it moves when something writes, not when
@@ -335,9 +348,15 @@ def t_df_i_columns_line_up():
     check("and the root row is the guest's shape",
           re.match(r"^/dev/sda1\s+\d+\s+\d+\s+\d+\s+\d+% /$", root),
           repr(root))
-    # A filesystem with no inodes prints dashes, not zeroes.
+    # A filesystem with no inode accounting shows three zeroes and ONE
+    # dash, and the dash is in IUse%. This used to assert dashes in every
+    # inode column, which is what the old `df -i` branch produced and not
+    # what df does. Measured on the guest's own /dev/sda15 --
+    #     /dev/sda15          0     0     0     - /boot/efi
+    # -- and on a FAT32 loop device in debian:trixie, coreutils 9.7.
     efi = [l for l in out if l.endswith("/boot/efi")]
-    check("a vfat filesystem shows dashes", efi and efi[0].split()[1] == "-",
+    check("a vfat filesystem shows zeroes and one dash",
+          efi and efi[0].split()[1:5] == ["0", "0", "0", "-"],
           (efi or [""])[0][:50])
 
 
@@ -594,7 +613,8 @@ def t_lsblk_b_prints_bytes():
     this persona is modelled on: -b turns SIZE, FSSIZE, FSAVAIL and
     FSUSED into plain byte counts and leaves the rest alone.
     """
-    b = R("lsblk -bno SIZE /dev/sda")[0].strip()
+    # -d: a named disk lists its partitions under it, as util-linux does
+    b = R("lsblk -dbno SIZE /dev/sda")[0].strip()
     check("lsblk -b prints a byte count", b.isdigit(), repr(b))
     sysb = int(R("cat /sys/block/sda/size")[0].strip()) * 512
     check("...the same one /sys gives", b == str(sysb),
@@ -603,7 +623,7 @@ def t_lsblk_b_prints_bytes():
     check("...and the same one fdisk gives", bool(fd) and fd.group(1) == b,
           "fdisk=%s" % (fd.group(1) if fd else "?"))
     check("--bytes is the same flag",
-          R("lsblk --bytes -no SIZE /dev/sda")[0].strip() == b, "")
+          R("lsblk -d --bytes -no SIZE /dev/sda")[0].strip() == b, "")
     check("without -b it is still human",
           R("lsblk -no SIZE /dev/sda")[0].strip().endswith(("T", "G", "M", "K")),
           repr(R("lsblk -no SIZE /dev/sda")[0].strip()))
@@ -616,6 +636,20 @@ def t_lsblk_b_filesystem_columns_match_df():
     want = R("df -B1 --output=size,used,avail / | tail -1")[0].split()
     check("lsblk -b FSSIZE/FSUSED/FSAVAIL equal df -B1",
           got == want, "lsblk=%s df=%s" % (got, want))
+    # ...and still once something is written. lsblk and findmnt read the
+    # mount table bare, so their Used stayed at the image's while df's
+    # moved: after 40MB on /, three tools gave two answers.
+    t = fs.Shell(fs.VFS())
+    t.exec_mode = True
+    R("head -c 41943040 /dev/zero > /root/fill", t)
+    got = [R("lsblk -bno %s /dev/sda1" % c, t)[0].strip()
+           for c in ("FSUSED", "FSAVAIL")]
+    want = R("df -B1 --output=used,avail / | tail -1", t)[0].split()
+    check("after a 40MB write lsblk -b FSUSED/FSAVAIL still equal df -B1",
+          got == want, "lsblk=%s df=%s" % (got, want))
+    fm = R("findmnt -bno USED,AVAIL /", t)[0].split()
+    check("...and so does findmnt -b", fm == want,
+          "findmnt=%s df=%s" % (fm, want))
 
 
 def t_lsblk_r_is_raw():

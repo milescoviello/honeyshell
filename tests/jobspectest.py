@@ -112,7 +112,11 @@ def t_two_jobs_are_marked_minus_and_plus():
 
 def t_jobs_l_carries_the_pid():
     out, _ = run("sleep 30 & jobs -l")
-    m = re.match(r"^\[1\]\+ (\d+) +Running", line(out))
+    # bash 5.2 pads the pid to five: "[1]+   707 Running" (VM 940,
+    # refdiff 55), so a four-digit pid has two spaces before it.
+    m = re.match(r"^\[1\]\+ +(\d+) +Running", line(out))
+    check("the pid is %5d", m is not None and
+          line(out).startswith("[1]+ %5d " % int(m.group(1))), out)
     check("pid column present", m is not None, out)
     if m:
         pid_only, _ = run("sleep 30 & jobs -p")
