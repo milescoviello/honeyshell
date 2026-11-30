@@ -22,6 +22,21 @@ fix is pinned by a suite. The full list of suites, one line each, is in
   here-document after `esac` were "case: command not found", and `echo hi
   | case $x in *) cat;; esac` printed nothing. The arms now share the
   input as one stream, falling-through arms included (`loopredirtest.py`).
+- **`timeout` reports the kill, not the clock.** It decided 124 by reading
+  the time after the command, so a wait that came back a fraction of a
+  millisecond early made `timeout 1 md5sum /dev/urandom` exit 0 now and
+  then on GitHub's runner. What blocked until the deadline now says so
+  (`triagetest.py` reruns its timed cases with every wait 1 ms short).
+- **syslog is dated by its newest line.** For a few minutes after a user's
+  cron job, `/var/log/syslog` was dated on the schedule's whole minute
+  (`12:05:00.000000000`) under a line stamped `12:05:00.040377`: a file
+  rsyslog wrote, landing exactly on the second (`timetest.py`).
+- **No log is dated before its own last line.** syslog's date was read off
+  its last line to the second and then given an unrelated fraction
+  (`12:39:01.424` under a line at `12:39:01.848`), and every login left
+  `auth.log` 50 ms older than the user-manager lines it had just written.
+  Both now carry their newest line's stamp (`timetest.py` samples three
+  hours of moments).
 
 ### Testing
 
@@ -29,6 +44,13 @@ fix is pinned by a suite. The full list of suites, one line each, is in
   instant. The figures move every second, as a real box's do, and GitHub's
   runner was slow enough between the two reads to compare two different
   seconds.
+- `boottstest` lets uptime's span move on by the minute boundaries that can
+  fall between its two restarts; the boot stamp itself must still match
+  exactly.
+- `disktooltest` picks misc devices by the link's `10:N` name, not by
+  `" 10:"` anywhere in `ls -l`'s line, which matched the clock whenever
+  the boot fell in the ten o'clock hour; `refdifftest` reads `free` and
+  `top` at one instant.
 
 ## v0.4.2 — 2026-11-29
 

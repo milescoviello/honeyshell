@@ -24550,8 +24550,11 @@ class VFS:
     # here had one: syslog and auth.log are generated relative to now while
     # their mtimes came from the seed epoch.
     _LOG_STAMP = (
-        # rsyslog's RSYSLOG_FileFormat, which is what trixie writes.
-        (re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)"),
+        # rsyslog's RSYSLOG_FileFormat, which is what trixie writes. Its
+        # microseconds are group 2: read to the second, the file's date
+        # was the line's second plus some other fraction, and syslog
+        # was dated 12:39:01.424 under its own last line at 12:39:01.848.
+        (re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d{1,9})?"),
          "%Y-%m-%dT%H:%M:%S", False),
         (re.compile(r"^([A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d)"),
          "%b %d %H:%M:%S", True),
@@ -24585,7 +24588,9 @@ class VFS:
                         if cand <= time.time() + 60:
                             return cand
                     return None
-                return time.mktime(tm)
+                frac = m.group(2) if m.lastindex and m.lastindex >= 2 \
+                    else None
+                return time.mktime(tm) + (float(frac) if frac else 0.0)
             return None
         return None
 
@@ -33945,7 +33950,11 @@ class Shell:
             node.content = (node.content
                             + ("\n".join(lines) + "\n").encode("latin-1",
                                                                 "replace"))
-            node.mtime = self.started
+            # Dated by its last line, and the user manager's two are 50 ms
+            # after the login: self.started put auth.log 50 ms before its
+            # own newest line on every login that started one. The stamp as
+            # written, which is to the microsecond.
+            node.mtime = _syslog_key(lines[-1]) or self.started
             node.ctime = max(node.ctime, node.mtime)
             # journald took the same lines, so its active file moved with
             # them: system.journal was dated the day of the boot while
@@ -42255,13 +42264,21 @@ class Shell:
         # sleep 5` returns after a second on a real box, and ours slept the
         # full five before reporting the timeout. Anyone timing it sees the
         # difference before they see the exit status.
+        hit = False
         if self._timeout_deadline is not None:
-            delay = min(delay, max(0.0, self._timeout_deadline - time.time()))
+            left = max(0.0, self._timeout_deadline - time.time())
+            hit = left <= delay
+            delay = min(delay, left)
         slot = False
         if delay > SLEEP_SHORT_CAP:
             slot = SLEEP_SLOTS.acquire(blocking=False)
             if not slot:
                 delay = SLEEP_SHORT_CAP
+                hit = False
+        if hit:
+            # Killed at the deadline, not finished: cmd_timeout reads this
+            # rather than the clock (see _deadline_hit).
+            self._deadline_hit = True
         self._sleep_left -= delay
         try:
             if delay > 0:
@@ -45610,8 +45627,11 @@ class Shell:
             key=lambda r: (r[0], r[1]))
         node.content = ("\n".join(r[2] for r in merged) + "\n").encode(
             "latin-1", "replace")
-        # As old as its newest line: rsyslog wrote it then, not now.
-        node.mtime = max(node.mtime, max(t for t, _ln in add))
+        # As old as its newest line: rsyslog wrote it then, not now. By the
+        # line's own stamp, microseconds and all: the schedule's whole
+        # minute dated the file 12:05:00.000000000 under a line stamped
+        # 12:05:00.040377, and nothing rsyslog writes lands on the second.
+        node.mtime = max(node.mtime, max(_syslog_key(ln) for _t, ln in add))
         node.ctime = max(node.ctime, node.mtime)
 
     def _unit_files(self, user=False):
@@ -71761,6 +71781,7 @@ class Shell:
             left = self._timeout_deadline - time.time()
             if left > 0:
                 self.cmd_sleep(["%.3f" % left])
+            self._deadline_hit = True           # a follow never ends
         return "".join(out), 1 if missing else 0
 
     def _tail_big(self, path, node, count_txt, bytes_txt):
@@ -73286,6 +73307,13 @@ class Shell:
 
     # Set by cmd_timeout for the duration of the command it wraps.
     _timeout_deadline = None
+    # Set by whatever blocked until the deadline above: the sleep it cut
+    # short, a read of an endless device, a follow. cmd_timeout used to
+    # decide by reading the clock afterwards, and a wait that came back a
+    # fraction of a millisecond early -- "%.3f" rounding the wait down, a
+    # cloud VM's clock nudged by time sync -- made `timeout 1 md5sum
+    # /dev/urandom` exit 0 now and then on GitHub's runner.
+    _deadline_hit = False
 
     _TIMEOUT_UNITS = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
 
@@ -73346,6 +73374,7 @@ class Shell:
         if dur is not None and dur > 0:
             self._timeout_deadline = started + dur
         _er = getattr(self.fs, "_endless_reads", 0)
+        prev_hit, self._deadline_hit = self._deadline_hit, False
         try:
             out, rc = self.dispatch(rest[0], rest[1:], stdin)
             # A command reading /dev/zero or /dev/urandom to EOF never gets
@@ -73364,9 +73393,12 @@ class Shell:
                     self.cmd_sleep(["%.3f" % left])
                 if os.path.basename(rest[0]) in self._EOF_REPORTERS:
                     out = ""
+                self._deadline_hit = True       # it never reaches EOF
         finally:
             self._timeout_deadline = prev_deadline
-        if dur is not None and dur > 0 and (time.time() - started) >= dur:
+        hit, self._deadline_hit = self._deadline_hit, prev_hit
+        if dur is not None and dur > 0 and (
+                hit or (time.time() - started) >= dur):
             # The command outlived its limit: timeout signals it and
             # reports 124, which is how every wrapper detects the timeout.
             self.log(event="timeout_expired", command=" ".join(rest)[:200],

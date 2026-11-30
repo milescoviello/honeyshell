@@ -163,10 +163,10 @@ it buys.
 
 | | |
 |---|---:|
-| Emulator | 93,764 lines |
+| Emulator | 93,796 lines |
 | Command names | 492 |
 | Suites | 346 |
-| Test code | 93,988 lines |
+| Test code | 94,115 lines |
 
 Command count is `cmd_*` entry points on `Shell` — 468 `def cmd_`
 definitions plus aliases such as `cmd_mawk = cmd_awk`, for 492 names total; dispatch is
@@ -187,7 +187,7 @@ import path itself, so nothing needs installing.
 
 | File | Lines | Job |
 |---|---:|---|
-| `fakeshell.py` | 93,764 | The emulator: the VFS, the shell language, and every command |
+| `fakeshell.py` | 93,796 | The emulator: the VFS, the shell language, and every command |
 | `lib/awkemu.py` | 1,959 | awk — attackers pipe nearly everything through it |
 | `lib/localedb.py` | 1,164 | Locale data, so `LC_ALL=` actually changes what commands print |
 | `lib/sedemu.py` | 810 | sed |

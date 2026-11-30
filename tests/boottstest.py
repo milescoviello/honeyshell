@@ -63,7 +63,9 @@ _suite_root = _suite_path(__file__).resolve().parent.parent
 for _suite_dir in (_suite_root / "data", _suite_root / "lib", _suite_root):
     _suite_sys.path.insert(0, str(_suite_dir))
 
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -129,9 +131,11 @@ check("...and which file it used",
 # ---------------------------------------------------------------------------
 _t, _e = scratch()
 TRASH.append(_t)
+_t0 = time.time()
 _first = spawn(_e)
 time.sleep(1.1)
 _second = spawn(_e)
+_t1 = time.time()
 check("a fresh box writes its stamp", _first[0], "written")
 check("...and the next process reads it back", _second[0], "file")
 check("...and they agree to the hundredth of a second",
@@ -148,7 +152,33 @@ def _dur(line):
     return line.split(",  1 user")[0].split("up", 1)[-1].strip()
 
 
-check("...so uptime reports the same span", _dur(_first[3]), _dur(_second[3]))
+def _mins(span):
+    """Minutes in an uptime span: "6 days,  4:27", "1 day, 12 min", "4:27"."""
+    m = re.match(r"(?:(\d+) days?,\s*)?(?:(\d+):(\d\d)|(\d+) min)$", span)
+    if not m:
+        return None
+    d, h, mm, mi = m.groups()
+    return int(d or 0) * 1440 + (int(h) * 60 + int(mm) if h else int(mi))
+
+
+def _same_span(a, b, t0, t1):
+    """The span of two uptime lines read between t0 and t1, a restart apart.
+
+    The same, or a minute on for each minute boundary that can have fallen
+    between the two reads: the span grows with the clock. Comparing the
+    spans as text failed on GitHub's runner, where the two spawns took long
+    enough to straddle one ("6 days,  4:26" against "4:27"), while BOOT_TS
+    -- the actual question -- was identical.
+    """
+    ma, mb = _mins(_dur(a)), _mins(_dur(b))
+    if ma is None or mb is None:
+        return False
+    return 0 <= mb - ma <= math.ceil((t1 - t0) / 60.0)
+
+
+check("...so uptime reports the same span",
+      _same_span(_first[3], _second[3], _t0, _t1), True,
+      "%r then %r" % (_dur(_first[3]), _dur(_second[3])))
 def _clock(line):
     """The wall clock an uptime line starts with, or "" if it has none.
 
@@ -194,9 +224,11 @@ else:
     os.makedirs(_ro)
     os.chmod(_ro, 0o500)
 _e3["HONEY_BOOT_TS"] = os.path.join(_ro, "boot_ts")
+_t0 = time.time()
 _a = spawn(_e3)
 time.sleep(1.1)
 _b = spawn(_e3)
+_t1 = time.time()
 if os.path.isdir(_ro):
     os.chmod(_ro, 0o700)
 check("an unwritable primary falls back rather than giving up",
@@ -209,9 +241,10 @@ check("...and the stamp survives the restart",
       "before this, two processes 1.5s apart had boot times 1.5s apart "
       "and both answered 'up 41 days, 2:05'")
 check("...so uptime reports the same span after the restart",
-      _dur(_a[3]), _dur(_b[3]),
-      "the frozen bug looked like this too -- the difference is that "
-      "BOOT_TS above is now identical rather than 1.5s apart")
+      _same_span(_a[3], _b[3], _t0, _t1), True,
+      "%r then %r -- the frozen bug looked like this too; the difference "
+      "is that BOOT_TS above is now identical rather than 1.5s apart"
+      % (_dur(_a[3]), _dur(_b[3])))
 
 # ---------------------------------------------------------------------------
 # and the shape of the frozen bug itself, asserted directly

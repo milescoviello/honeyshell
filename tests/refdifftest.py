@@ -213,8 +213,15 @@ def main():
            "inode64 0 0" % fs.TMPFS_BLOCKS])
 
     print("refdifftest: free and top")
-    used_free = int(run("free -m")[0].split("\n")[1].split()[2])
-    top = run("top -bn1")[0].split("\n")[3]
+    # One instant for both: memory moves every MEM_TICK (a second), and
+    # under load the two commands ran in different seconds.
+    _real_time, _t0 = fs.time.time, fs.time.time()
+    fs.time.time = lambda: _t0
+    try:
+        used_free = int(run("free -m")[0].split("\n")[1].split()[2])
+        top = run("top -bn1")[0].split("\n")[3]
+    finally:
+        fs.time.time = _real_time
     used_top = float(top.split(",")[2].split()[0])
     check("free and top agree on used (procps 4: total - available)",
           abs(used_free - used_top) <= 1, True)

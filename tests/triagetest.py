@@ -14,6 +14,13 @@ GOLDEN is stdout, stderr and exit status from real Debian 13 (trixie,
 GNU bash 5.2.37, the hp-test container), each case run as `bash -c CASE`
 as root in a fresh empty /tmp/g.
 
+The timed cases are run a second time with every sleep ending a
+millisecond early. timeout decided 124 by reading the clock afterwards,
+so a wait that came back a hair short -- "%.3f" rounding it down, a cloud
+VM's clock nudged by time sync -- made `timeout 1 md5sum /dev/urandom`
+exit 0 now and then on GitHub's runner. A command blocked until the
+deadline is killed whatever the clock reads; one that finished is not.
+
 Usage:  python3 -W ignore triagetest.py      (expect N/N)
 """
 
@@ -247,6 +254,27 @@ for case, out, err, rc in GOLDEN:
     check("stdout:  %s" % case[:60], got, out)
     check("stderr:  %s" % case[:60], got_err, err)
     check("status:  %s" % case[:60], sh.last_rc or 0, rc)
+
+# The same answers when every wait ends a millisecond short.
+_sleep = fakeshell.time.sleep
+fakeshell.time.sleep = lambda d: _sleep(max(0.0, d - 0.001))
+try:
+    for case, out, err, rc in GOLDEN:
+        if not case.startswith("timeout "):
+            continue
+        sh = fakeshell.Shell(vfs=fakeshell.VFS(), peer="198.51.100.23",
+                             peer_port=40888)
+        sh.run("mkdir -p /tmp/g; cd /tmp/g")
+        sh._err[:] = []
+        sh.exec_mode = True
+        check("a wait 1 ms short:  %s" % case[:50], sh.run(case), out)
+    sh = fakeshell.Shell(vfs=fakeshell.VFS(), peer="198.51.100.23",
+                         peer_port=40888)
+    sh.exec_mode = True
+    check("a wait 1 ms short:  what finishes in time still exits 0",
+          sh.run("timeout 1 sleep 0.2; echo rc=$?"), "rc=0\n")
+finally:
+    fakeshell.time.sleep = _sleep
 
 passed = sum(1 for x in CHECKS if x)
 for f in FAILS:

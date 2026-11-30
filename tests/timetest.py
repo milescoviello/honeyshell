@@ -269,6 +269,61 @@ def main():
             zero += 1
     check("files written on the box have real sub-second mtimes", zero == 0,
           "%d of 6 are exactly .000000000" % zero)
+    # That check depends on the moment, and this is the moment it caught:
+    # a few minutes after a user's cron job, syslog was dated by the
+    # schedule's whole minute (12:05:00.000000000) under a line stamped
+    # 12:05:00.040377. Pinned here at each of the last day's user-cron
+    # runs, until three of them are the newest line.
+    _real, _seen, _bad = fs.time.time, 0, []
+    _now = _real()
+    _runs = fs.cron_user_runs(s.fs._user_cron_entries(), _now - 86400,
+                              _now - 60)
+    try:
+        for _t, _user, _cmd in _runs:
+            fs.time.time = lambda _t=_t: _t + 20 + (_real() - _now)
+            _s = sh()
+            _last = run(_s, "tail -1 /var/log/syslog").strip()
+            if "CRON[" not in _last or "(%s) CMD" % _user not in _last:
+                continue
+            _seen += 1
+            _stamp = fs.rsyslog_epoch(_last.split()[0])
+            _mt = _s.fs.nodes["/var/log/syslog"].mtime
+            if _stamp is None or abs(_mt - _stamp) > 1e-5 or _mt == int(_mt):
+                _bad.append("%s under %s" % (
+                    run(_s, "stat -c %y /var/log/syslog").strip(),
+                    _last.split()[0]))
+            if _seen >= 3:
+                break
+    finally:
+        fs.time.time = _real
+    check("a user's cron line dates syslog by its own stamp",
+          _seen > 0 and not _bad,
+          "%d of the last day's %d runs were the newest line; %s"
+          % (_seen, len(_runs), _bad[:2]))
+    # And whatever the newest line is: rsyslog stamps a line and then
+    # writes it, so the file is never dated before its own last line.
+    # Seeding read the stamp to the second and a later pass gave it some
+    # other fraction: syslog at 12:39:01.424 under a line at 12:39:01.848.
+    # Sampled over three hours, so the half-hourly php session cleanup,
+    # the hourly jobs and the admins' logins are all the newest line once.
+    _bad = []
+    try:
+        for _k in range(24):
+            _at = _now - _k * 437.0
+            fs.time.time = lambda _at=_at: _at + (_real() - _now)
+            _s = sh()
+            for _log in ("/var/log/syslog", "/var/log/auth.log"):
+                _last = run(_s, "tail -1 %s" % _log).strip()
+                _stamp = fs.rsyslog_epoch(_last.split()[0]) if _last else None
+                _mt = _s.fs.nodes[_log].mtime
+                if _stamp is None or not 0 <= _mt - _stamp < 1:
+                    _bad.append("%s %s under %s" % (
+                        _log, run(_s, "stat -c %%y %s" % _log).strip(),
+                        _last[:32]))
+    finally:
+        fs.time.time = _real
+    check("syslog and auth.log are never dated before their last line",
+          not _bad, "%d of 48: %s" % (len(_bad), _bad[:2]))
     # ...while a packaged one carries its .deb's whole-second mtime: VM
     # 940's /usr/bin/ls is 2025-06-04 15:14:05.000000000 (refdiff 13).
     _ns = run(s, "stat -c %y /bin/bash").split(".")[1][:9]

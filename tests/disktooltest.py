@@ -373,8 +373,12 @@ def main():
             bad.append(f[0])
     check("every device node's major is one /proc/devices lists", bad, [])
     misc = set(re.findall(r"^\s*(\d+) ", run("cat /proc/misc")[0], re.M))
+    # Major 10 by the link's own name. `" 10:" in l` also matched ls's
+    # clock, so in any hour the boot fell at ten (`Oct 20 10:48`) every
+    # link in /dev/char was read as a misc device.
     badm = [l for l in run("ls -l /dev/char")[0].splitlines()
-            if " 10:" in l and l.split()[-3].split(":")[1] not in misc]
+            if len(l.split()) > 3 and l.split()[-3].startswith("10:")
+            and l.split()[-3].split(":")[1] not in misc]
     check("every udev misc device is in /proc/misc", badm, [])
     check("the consoles, rtc and the generics exist", run(
         "ls -d /dev/vcs /dev/vcsa6 /dev/rtc0 /dev/sg0 /dev/sg1 "
