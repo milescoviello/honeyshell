@@ -166,7 +166,7 @@ it buys.
 | Emulator | 93,764 lines |
 | Command names | 492 |
 | Suites | 346 |
-| Test code | 93,979 lines |
+| Test code | 93,988 lines |
 
 Command count is `cmd_*` entry points on `Shell` — 468 `def cmd_`
 definitions plus aliases such as `cmd_mawk = cmd_awk`, for 492 names total; dispatch is

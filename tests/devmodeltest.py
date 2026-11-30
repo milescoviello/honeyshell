@@ -905,8 +905,17 @@ def _kv(text, strip=""):
     return d
 
 
-_nmi = _kv(out(_N, "cat %s/node0/meminfo" % _nd), "Node 0 ")
-_pmi = _kv(out(_N, "cat /proc/meminfo"))
+# Both read at one instant. The figures move every MEM_TICK (a second), as
+# a real box's do, and GitHub's runner took long enough between the two
+# reads to straddle a tick: FilePages and Cached + Buffers were from
+# different seconds.
+_real_time, _t0 = fakeshell.time.time, fakeshell.time.time()
+fakeshell.time.time = lambda: _t0
+try:
+    _nmi = _kv(out(_N, "cat %s/node0/meminfo" % _nd), "Node 0 ")
+    _pmi = _kv(out(_N, "cat /proc/meminfo"))
+finally:
+    fakeshell.time.time = _real_time
 check("node meminfo has all 37 fields", len(_nmi), 37)
 check("every shared field matches /proc/meminfo",
       [k for k, v in _nmi.items() if k in _pmi and _pmi[k] != v], [])

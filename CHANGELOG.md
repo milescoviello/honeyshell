@@ -23,6 +23,13 @@ fix is pinned by a suite. The full list of suites, one line each, is in
   | case $x in *) cat;; esac` printed nothing. The arms now share the
   input as one stream, falling-through arms included (`loopredirtest.py`).
 
+### Testing
+
+- `devmodeltest` reads the NUMA node's meminfo and `/proc/meminfo` at one
+  instant. The figures move every second, as a real box's do, and GitHub's
+  runner was slow enough between the two reads to compare two different
+  seconds.
+
 ## v0.4.2 — 2026-11-29
 
 CI was red for v0.4.0 and v0.4.1: eleven suites failed on GitHub's runner.
