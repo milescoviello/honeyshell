@@ -36574,14 +36574,17 @@ class Shell:
             arms.append(("".join(buf), ";;"))
         return [(a, t) for a, t in arms if a.strip()]
 
-    def _run_case(self, text):
+    def _run_case(self, text, stdin=""):
         m = self._CASE_RE.match(text.strip())
         if not m:
             return None
         import fnmatch
         subject = _glob_unmark(
             self.expand(m.group(1)).strip().strip('"\''))
-        out, falling = [], False
+        # The arms read the case's stdin, one stream between them as in
+        # `{ read a; cat; }`. They got none, so `... | case $x in *)
+        # cat;; esac` printed nothing and `esac < file` was not a case.
+        out, falling, cur = [], False, stdin
         for arm, term in self._split_case_arms(m.group(2)):
             arm = arm.strip()
             if ")" not in arm:
@@ -36600,7 +36603,8 @@ class Shell:
                         break
             if not hit:
                 continue
-            out.append(self.run(cmds.strip(), inline=True))
+            out.append(self.run(cmds.strip(), cur, inline=True))
+            cur = self._stdin_after(cur)
             if self._ret or self._exiting:
                 break
             if term == ";&":
@@ -36612,6 +36616,7 @@ class Shell:
                 falling = False
                 continue
             break
+        self._publish_stdin(stdin, cur)
         return "".join(out)
 
     # A loop stops when it has run MAX_LOOP iterations or the loops of one
@@ -36852,7 +36857,7 @@ class Shell:
                 # so this cannot re-enter here.
                 body = self._run_compound(t, stdin)
                 if body is None:
-                    body = self.run(t)
+                    body = self.run(t, stdin)
                 if body is None:
                     return None
                 captured = "".join(self._err[before:])
@@ -36887,6 +36892,11 @@ class Shell:
                         self.last_rc = self._write_fail(tgt, tgt)
                 # Anything not routed to a file still goes to the terminal.
                 return body if not isinstance(out_to, tuple) else ""
+            if t.split(None, 1)[0] == "case":
+                # Input alone. Nothing below runs a case, so `esac < file`
+                # and `esac <<< word` came back as "case: command not
+                # found" while `esac > file` worked.
+                return self._run_case(t, stdin)
         # The terminator has to be the one this construct opens with: `fi`
         # closes an if, `done` closes a loop, `esac` closes a case. Testing
         # for any of the three let `if false; then :; fi; echo done` look
@@ -37416,7 +37426,7 @@ class Shell:
         comp = self._run_compound(text, stdin)
         if comp is not None:
             return comp
-        cased = self._run_case(text)
+        cased = self._run_case(text, stdin)
         if cased is not None:
             return cased
         # `&` separates a list just like `;` does, except the segment before
@@ -37511,7 +37521,7 @@ class Shell:
                 if self._brk or self._cont or self._ret or self._exiting:
                     break
                 op = None; continue
-            cased = self._run_case(seg)
+            cased = self._run_case(seg, stdin)
             if cased is not None:
                 _emit(cased)
                 # The compound branch above checks this and the case branch
@@ -37716,7 +37726,7 @@ class Shell:
             # `for ...; done | head` -- the producer stage is a compound.
             comp = self._run_compound(st, data)
             if comp is None:
-                comp = self._run_case(st)
+                comp = self._run_case(st, data)
             data = comp if comp is not None else self._run_simple(st, data)
             pipe_rcs.append(self.last_rc)
         return data
@@ -73762,15 +73772,27 @@ class Shell:
         # recognised as a request to this box at all: it fell through to
         # the capture path and came back with the placeholder ELF header,
         # from a box whose own `ss -lnt` lists a socket that serves ::1.
+        # curl and wget take a URL without its scheme as http://, so
+        # `curl 127.0.0.1/robots.txt` is a request to this box too; it
+        # failed this match and went out through the capture path.
+        url = url or ""
+        if not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", url):
+            url = "http://" + url
         m = re.match(r"^https?://(\[[0-9A-Fa-f:]+\]|[^/:]+)"
-                     r"(?::(\d+))?(/[^\s]*)?$", url or "")
+                     r"(?::(\d+))?(/[^\s]*)?$", url)
         if not m:
             return None
         host, port, path = m.group(1), m.group(2), m.group(3) or "/"
         if host.startswith("[") and host.endswith("]"):
             host = host[1:-1]
-        if host.lower() not in ("localhost", "127.0.0.1", "::1", "[::1]",
-                                HOST, FQDN, LOCAL_IP):
+        # All of 127/8 is loopback, and /etc/hosts gives the hostname
+        # 127.0.1.1 and ::1 two more names; 0.0.0.0 reaches a listener on
+        # Linux too. `curl http://127.0.1.1/` -- what `web01` resolves to
+        # -- went out through the capture path.
+        if host.lower() not in ("localhost", "ip6-localhost", "ip6-loopback",
+                                "0.0.0.0", "::1", "[::1]", HOST.lower(),
+                                FQDN.lower(), LOCAL_IP) \
+                and not re.match(r"^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$", host):
             return None
         want = int(port) if port else (443 if url.startswith("https://")
                                        else 80)
@@ -73783,7 +73805,8 @@ class Shell:
         # refused" on a box whose own `ss -lnt` showed *:9100. A v6ONLY
         # socket is included only for a v6 request; sshd is the one of
         # those here and it has a 0.0.0.0 twin anyway.
-        _v6req = host.lower() in ("::1", "[::1]")
+        _v6req = host.lower() in ("::1", "[::1]", "ip6-localhost",
+                                  "ip6-loopback")
         listening = ({row[1] for row in self._live_listeners()}
                      | {row[1] for row in self._live_listeners6()
                         if _v6req
@@ -74630,6 +74653,13 @@ class Shell:
         # The fallback is what keeps scheme-less `curl ipinfo.io/org` working.
         cand = self._positional(a, self._CURL_VALUE_OPTS)
         urls = [x for x in cand if "://" in x] or [x for x in cand if "." in x]
+        # Then a bare name: `curl localhost` and `curl web01:8888/` are
+        # URLs to curl, and were "try 'curl --help'" with exit 2 here. One
+        # naming this box comes first, ahead of a stray option value.
+        _names = [x for x in cand if not urls and re.match(
+            r"^[A-Za-z0-9][A-Za-z0-9-]*(?::\d+)?(?:/\S*)?$", x)]
+        urls = urls or ([x for x in _names if self._local_url(x) is not None]
+                        or _names)
         out_name = None
         short = self._short_opts(a)
         if "o" in short:
@@ -74638,11 +74668,22 @@ class Shell:
             i = a.index("--output")
             out_name = a[i + 1] if i + 1 < len(a) else None
         if not urls:
-            return "curl: try 'curl --help' for more information\n", 2
+            # Debian 13's curl 8.14.1, measured: stderr, nothing on stdout.
+            self.err("curl: try 'curl --help' or 'curl --manual' for more "
+                     "information")
+            return "", 2
         head_only = "I" in short or "--head" in a
         verbose = "v" in short or "--verbose" in a
         include = "i" in short or "--include" in a
         silent = "s" in short or "--silent" in a
+        if urls[0] in _names and self._local_url(urls[0]) is None:
+            # A bare name that is not this box's: /etc/hosts has only
+            # localhost and the hostname, and the resolver has no search
+            # domain to try it in. Nothing goes out for it.
+            if not silent or "S" in short or "--show-error" in a:
+                self.err("curl: (6) Could not resolve host: %s"
+                         % re.split(r"[:/]", urls[0], 1)[0])
+            return "", 6
         # The request body, and therefore the method. -X wins outright;
         # a body makes it POST; -I makes it HEAD; otherwise GET.
         _reqlen = None
@@ -74702,10 +74743,11 @@ class Shell:
         if getattr(self, "_last_refused", False):
             # curl exits 7 when it cannot connect, and prints nothing on
             # stdout. Returning 0 made `curl -s http://host/ || fallback`
-            # take the wrong branch.
+            # take the wrong branch. "Could not", not "Couldn't": the
+            # wording of Debian 13's curl 8.14.1 (8.5 said "Couldn't").
             if not short:
                 self.err("curl: (7) Failed to connect to %s port %s after "
-                         "0 ms: Couldn't connect to server"
+                         "0 ms: Could not connect to server"
                          % (self._refused_host, self._refused_port))
             return "", 7
         if head_only:

@@ -4,6 +4,25 @@ Each entry is a question the emulator used to answer inconsistently, and every
 fix is pinned by a suite. The full list of suites, one line each, is in
 [SUITES.md](SUITES.md).
 
+## v0.4.3 — 2026-11-30
+
+### Emulator fixes
+
+- **A URL without `http://` is a URL.** `curl localhost` was "try 'curl
+  --help'" with exit 2, and `curl 127.0.0.1/robots.txt` (or `wget
+  localhost/...`) went out as a download instead of asking the box's own
+  nginx. 127.0.1.1 (the hostname's address in `/etc/hosts`),
+  `ip6-localhost` and `0.0.0.0` are this box too. A bare name that is not
+  this box is "Could not resolve host" with exit 6, as on Debian 13
+  (`curlbarehosttest.py`).
+- **curl speaks 8.14.1:** "Could not connect to server" (8.5 said
+  "Couldn't"), and a bare `curl` prints its `--help` or `--manual` hint on
+  stderr, not stdout.
+- **A case reads its stdin.** `esac < file`, `esac <<< word` and a
+  here-document after `esac` were "case: command not found", and `echo hi
+  | case $x in *) cat;; esac` printed nothing. The arms now share the
+  input as one stream, falling-through arms included (`loopredirtest.py`).
+
 ## v0.4.2 — 2026-11-29
 
 CI was red for v0.4.0 and v0.4.1: eleven suites failed on GitHub's runner.

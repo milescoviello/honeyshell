@@ -6,7 +6,7 @@ lives entirely in memory. Nothing the attacker types ever runs on your
 computer.
 
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
-[![suites: 345](https://img.shields.io/badge/suites-345-brightgreen.svg)](SUITES.md)
+[![suites: 346](https://img.shields.io/badge/suites-346-brightgreen.svg)](SUITES.md)
 [![known failures: 0](https://img.shields.io/badge/known%20failures-0-brightgreen.svg)](docs/testing.md#known-failures)
 
 ## Who it is for
@@ -163,10 +163,10 @@ it buys.
 
 | | |
 |---|---:|
-| Emulator | 93,722 lines |
+| Emulator | 93,764 lines |
 | Command names | 492 |
-| Suites | 345 |
-| Test code | 93,822 lines |
+| Suites | 346 |
+| Test code | 93,979 lines |
 
 Command count is `cmd_*` entry points on `Shell` — 468 `def cmd_`
 definitions plus aliases such as `cmd_mawk = cmd_awk`, for 492 names total; dispatch is
@@ -187,7 +187,7 @@ import path itself, so nothing needs installing.
 
 | File | Lines | Job |
 |---|---:|---|
-| `fakeshell.py` | 93,722 | The emulator: the VFS, the shell language, and every command |
+| `fakeshell.py` | 93,764 | The emulator: the VFS, the shell language, and every command |
 | `lib/awkemu.py` | 1,959 | awk — attackers pipe nearly everything through it |
 | `lib/localedb.py` | 1,164 | Locale data, so `LC_ALL=` actually changes what commands print |
 | `lib/sedemu.py` | 810 | sed |
@@ -203,7 +203,7 @@ The measured package files' *bytes* ship as two archives in `data/`,
 `pkgfiles.zip` and `pkgfiles2.zip` (each under GitHub's per-file limit), read
 only when a file is.
 
-`tests/` contains all 345 suites; `SUITES.md` lists the one question each asks. It is
+`tests/` contains all 346 suites; `SUITES.md` lists the one question each asks. It is
 generated from the suites' own docstrings, so it cannot drift from them.
 
 ```sh

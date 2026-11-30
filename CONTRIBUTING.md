@@ -42,7 +42,7 @@ before you trust it.
 ./run-suites.sh
 ```
 
-On a Debian 13 host that should print `suites: 345   unexpected failures: 0
+On a Debian 13 host that should print `suites: 346   unexpected failures: 0
 known: 0`. [docs/testing.md](docs/testing.md#known-failures) explains how a
 known failure is tolerated by name rather than skipped, should one ever need
 to be. Anything failing is either your change or a host that is

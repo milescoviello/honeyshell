@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""A here-document or here-string after a loop's `done` is the loop's stdin.
+r"""A here-document, here-string or file after `done`, `fi` or `esac` is its stdin.
 
 `while read -r x; do echo "$x"; done <<'EOF'` printed "command not found"
 and returned 127, and `done <<< hello` returned 1 with "<<: No such file or
@@ -11,9 +11,13 @@ Both were _run_compound's trailing-redirect pattern. It knew `<file`,
 `>file`, `2>&1` and `&>`, but not the extractor's here-document marker, so
 the guard decided this was not a compound and the whole loop ran as one
 command. And its `<\s*\S+` read `<<< hello` as `<` and a file named "<<".
-`for`, `until` and `if` shared both. `case ... esac < file` fails another
-way that predates this (case is not handled with stdin) and is not pinned
-here.
+`for`, `until` and `if` shared both.
+
+A case had it worse: its arms got no stdin at all. `esac < file`, `esac
+<<< word` and a here-document were "case: command not found" (only `esac >
+file` had a fallback), and `echo hi | case $x in *) cat;; esac` printed
+nothing. The arms now read the case's stdin as one stream, as `{ read a;
+cat; }` does, falling-through arms included.
 
 Every expectation below is Debian 13's bash 5.2.37 (debian:trixie),
 measured 2026-11-29: stdout, then the status as `rc=N`, with nothing on
@@ -94,6 +98,33 @@ CASES = [
     ('file_redirect_unchanged',
      'printf \'f\\n\' > /tmp/lf; while read -r a; do echo "$a"; done < /tmp/lf',
      'f\nrc=0'),
+    ('case_reads_a_file_after_esac',
+     'printf \'b\\nc\\n\' > /tmp/ci; case x in x) read l; echo "got $l";; esac < /tmp/ci',
+     'got b\nrc=0'),
+    ('case_takes_a_herestring',
+     'case x in x) cat;; esac <<< hs',
+     'hs\nrc=0'),
+    ('case_takes_a_heredoc',
+     'case x in x) cat;; esac <<EOF\nhd $((1+1))\nEOF',
+     'hd 2\nrc=0'),
+    ('piped_input_reaches_a_case_arm',
+     'echo hi | case x in x) cat;; esac',
+     'hi\nrc=0'),
+    ('a_case_arm_reads_and_cat_gets_the_rest',
+     'printf \'a\\nb\\n\' | case x in x) read l; echo "got $l"; cat;; esac',
+     'got a\nb\nrc=0'),
+    ('a_case_leaves_the_rest_of_the_stream',
+     'printf \'a\\nb\\n\' | { case x in x) read l; echo "got $l";; esac; cat; }',
+     'got a\nb\nrc=0'),
+    ('falling_through_arms_read_in_turn',
+     'printf \'1\\n2\\n3\\n\' | case x in x) read a;& y) read b; echo $a $b;; esac',
+     '1 2\nrc=0'),
+    ('no_arm_matches_status_zero',
+     'case x in y) cat;; esac <<< in',
+     'rc=0'),
+    ('case_herestring_and_output_file',
+     'case x in x) cat;; esac <<< in > /tmp/co; cat /tmp/co',
+     'in\nrc=0'),
 ]
 
 

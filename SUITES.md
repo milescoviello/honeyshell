@@ -68,6 +68,7 @@ Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 - `ctlverbtest.py` -- The systemd ctl trio, and which query verbs each one actually takes.
 - `cuhelptest.py` -- `--help` on this box, for the 96 coreutils programs that have one.
 - `curlargtest.py` -- Which argument is the URL? `-Lko .16 URL` fetched the filename.
+- `curlbarehosttest.py` -- A URL without `http://` is a URL, and a name that is this box is this box.
 - `curlmethodtest.py` -- Every `curl -v` on this box traced a bodyless GET.
 - `curlprogresstest.py` -- `curl -#` drew the twelve-column meter, and the meter had no carriage returns.
 - `curltracetest.py` -- curl could not describe a transfer, and wget on the same box could.
@@ -169,7 +170,7 @@ Run all:  `./run-suites.sh` (or list them with `./run-suites.sh --list`).
 - `locktest.py` -- Who is holding this lock, and does the box know that process?
 - `loctest.py` -- What encoding is this box in, and which files say so?
 - `logtest.py` -- Do the log surfaces agree with each other and with the rest of the box?
-- `loopredirtest.py` -- A here-document or here-string after a loop's `done` is the loop's stdin.
+- `loopredirtest.py` -- A here-document, here-string or file after `done`, `fi` or `esac` is its stdin.
 - `lsargtest.py` -- ls with more than one operand -- order, grouping, and shared columns.
 - `lsblkunitstest.py` -- Does lsblk round like util-linux, or like df?
 - `maptest.py` -- A process's address space: six readers, and how big is it really?
