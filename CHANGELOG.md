@@ -51,6 +51,10 @@ fix is pinned by a suite. The full list of suites, one line each, is in
   `" 10:"` anywhere in `ls -l`'s line, which matched the clock whenever
   the boot fell in the ten o'clock hour; `refdifftest` reads `free` and
   `top` at one instant.
+- `scripttest` runs its 340 chmod cases on one box, a fresh directory
+  each, as the real side uses one machine. A new box per case was nearly
+  all of its time, and it ran past its 900 s on GitHub's runner; it now
+  takes about a third as long, with the same output for every case.
 
 ## v0.4.2 — 2026-11-29
 

@@ -267,9 +267,20 @@ def real_chmod(mode, start, nfiles):
     return p.stdout, p.stderr
 
 
+_CHMOD_BOX = []
+
+
 def ours_chmod(mode, start, nfiles):
-    sh = fs.Shell(fs.VFS())
-    sh.exec_mode = True
+    """One box and a fresh directory per case, as real_chmod has one machine.
+
+    A new box per case was 0.7 s of each case's 0.75, and 340 of them ran
+    this suite past its 900 s on GitHub's four-core runner. Every case gives
+    the same output either way."""
+    if not _CHMOD_BOX:
+        _CHMOD_BOX.append(fs.Shell(fs.VFS()))
+        _CHMOD_BOX[0].exec_mode = True
+    sh = _CHMOD_BOX[0]
+    sh.cwd = "/"
     sh.run("rm -rf /w; mkdir -p /w")
     sh.cwd = "/w"
     files = " ".join("f%d" % i for i in range(nfiles))
