@@ -8,7 +8,7 @@ with the five other commands that already knew something about the thing it
 touches.
 
 So a patch that adds or changes behaviour wants a suite entry that asks the
-coherence question, not just an assertion that the new output is what you
+coherence question, not just an assertion that the new output is what was
 expected. `df` and `stat -f` reading from one accounting is worth more than
 either of them being individually correct.
 [docs/design.md](docs/design.md) sets out what that means in practice, with
@@ -18,7 +18,7 @@ the cases the emulator already holds together.
 
 Do not write an expected string from memory. Run the real command on a real
 Debian 13 host and paste what it printed — including the column widths and the
-trailing spaces, which are load-bearing more often than you would think.
+trailing spaces, which are load-bearing more often than expected.
 
 Two ways to get this wrong that have both happened here:
 
@@ -26,7 +26,7 @@ Two ways to get this wrong that have both happened here:
   Debian; a value measured on Ubuntu or a Mac is a value for a different box.
 - Measuring with the wrong tool. `resource.getrusage().ru_maxrss` is a
   high-water mark that never falls, so two consecutive measurements read as
-  zero growth. Read `/proc/self/statm` if you want a current number.
+  zero growth. Read `/proc/self/statm` for a current number.
 
 ## A suite can be wrong
 
@@ -34,9 +34,9 @@ Twice in this codebase a suite pinned *incorrect* behaviour as correct, and
 the second time two different suites agreed with each other — both having
 inherited the same unmeasured premise. Two suites agreeing is not evidence.
 If a suite asserts something surprising, check what it was measured against
-before you trust it.
+before trusting it.
 
-## Before you send a patch
+## Before sending a patch
 
 ```sh
 ./run-suites.sh
@@ -45,17 +45,17 @@ before you trust it.
 On a Debian 13 host that should print `suites: 346   unexpected failures: 0
 known: 0`. [docs/testing.md](docs/testing.md#known-failures) explains how a
 known failure is tolerated by name rather than skipped, should one ever need
-to be. Anything failing is either your change or a host that is
+to be. Anything failing is either the change or a host that is
 not Debian 13; several suites diff against the host's own `bash` and
 coreutils, so on another distribution they report the host's differences and
 not the emulator's.
 
-If your change makes an unrelated suite fail, that suite has probably just
-told you something true.
+When a change makes an unrelated suite fail, that suite has probably just
+found something true.
 
 ## Style
 
-Match the file you are editing. Comments in here explain *why* a thing is the
+Match the file being edited. Comments in here explain *why* a thing is the
 way it is, usually by naming the bug it fixes and what that bug cost — those
 comments are the real documentation, so a patch that changes behaviour should
 leave one behind.

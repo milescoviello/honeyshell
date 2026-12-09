@@ -101,4 +101,4 @@ agree?") rather than as assertions ("does this command print this string?").
 
 The second is that a published emulator is a detectable emulator: the quirks
 the suites pin down are, from the other side, a signature. See
-[embedding.md](embedding.md) before you deploy anything.
+[embedding.md](embedding.md) before deploying anything.

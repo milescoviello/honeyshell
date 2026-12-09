@@ -101,8 +101,8 @@ is no longer tolerated.
 prints which one on its first line (`reference: ...`). On CI that is gawk,
 because the workflow installs it. On a stock Debian box it is mawk, which is
 also what this emulator's own package list claims — so the two are asking
-slightly different questions, and the line the suite prints is how you know
-which one you asked.
+slightly different questions, and the line the suite prints shows
+which one was asked.
 
 Anything else failing is either a genuine regression or a host that is not
 Debian 13.

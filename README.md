@@ -2,8 +2,8 @@
 
 **A fake Linux shell for honeypots.** Hand it a command an attacker typed and
 it answers the way a real Debian 13 server would, from a simulated machine that
-lives entirely in memory. Nothing the attacker types ever runs on your
-computer.
+lives entirely in memory. Nothing the attacker types ever runs on the
+host.
 
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 [![suites: 346](https://img.shields.io/badge/suites-346-brightgreen.svg)](SUITES.md)
@@ -11,21 +11,21 @@ computer.
 
 ## Who it is for
 
-You are running an SSH honeypot (or want to) and you want attackers to stay
-long enough to show you what they came to do. Most fake shells give themselves
+An SSH honeypot is only useful if attackers stay long enough to show what
+they came to do. Most fake shells give themselves
 away within a few commands: `uname` says one kernel and `/proc` another, `ps`
 shows nothing running, a file written a second ago is missing from `ls`.
 honeyshell's whole design rule is that **every way of asking the box a
 question gets the same answer**.
 
-It is a **library, not a complete honeypot**: you bring the network listener
+It is a **library, not a complete honeypot**: the embedding program brings the network listener
 (paramiko, asyncssh, …), the logging and the isolation —
 [docs/embedding.md](docs/embedding.md) shows how, and says what to take
-seriously before you expose it.
+seriously before exposing it.
 
 ## Try it in 30 seconds
 
-You need Python 3 — nothing to install. (Python 3.13 on Debian 13 is what the
+It needs Python 3 and nothing else. (Python 3.13 on Debian 13 is what the
 suites check against.)
 
 ```sh
@@ -34,9 +34,9 @@ cd honeyshell
 python3 examples/try.py
 ```
 
-That gives you a root prompt on the fake box, `web01`. Try `uname -a`,
+That opens a root prompt on the fake box, `web01`. Try `uname -a`,
 `ls -la /`, `ps aux`, `df -h`, `last`, `nvidia-smi`, or `lsof` (missing, as on
-stock Debian, until you `apt install lsof`). Whatever you type, even
+stock Debian, until `apt install lsof`). Whatever is typed, even
 `rm -rf / --no-preserve-root`, happens to the fake box only. `exit` leaves,
 and the box is gone with it.
 
@@ -56,7 +56,7 @@ print(sh.run("find /tmp -perm -4000 -type f"))
 
 `Shell.run()` takes what the attacker typed — pipes, redirects, loops,
 variables and all — and returns what they would see. Keep one `VFS` per
-attacker address and pass it to every `Shell` you make for them, and files
+attacker address and pass it to every `Shell` made for them, and files
 they write stay there when they reconnect:
 
 ```python
@@ -98,12 +98,12 @@ and containment.
 - **One source of truth.** Every command reads the same state, so `df` agrees
   with `du`, `ps` with `/proc`, `w` with `last` and auth.log, and a file's
   date with the command in `.bash_history` that wrote it.
-- **Nothing executes.** `wget` and `curl` hand the URL to your `download`
+- **Nothing executes.** `wget` and `curl` hand the URL to the `download`
   callback; what an attacker drops becomes a file in the fake filesystem; and
-  everything notable comes to your `log` callback as an event.
+  everything notable comes to the `log` callback as an event.
 - **Who the box is** — hostname, addresses, users, GPUs, the job it is
-  running — lives in `persona.py`. Change it, or your honeypot shares a
-  fingerprint with everyone else's who did not.
+  running — lives in `persona.py`. Unchanged, a honeypot shares a
+  fingerprint with every other unchanged one.
 
 ## How it stays believable
 
@@ -171,14 +171,14 @@ it buys.
 Command count is `cmd_*` entry points on `Shell` — 468 `def cmd_`
 definitions plus aliases such as `cmd_mawk = cmd_awk`, for 492 names total; dispatch is
 `getattr(self, "cmd_" + name.replace("-", "_"))`, so that attribute count is
-the set of names the shell answers to. Count it yourself with
+the set of names the shell answers to. Count it with
 `len([a for a in dir(fakeshell.Shell) if a.startswith("cmd_")])`. Line counts
 are plain `wc -l`, suites are what `./run-suites.sh` runs; both move with
 every sweep, so treat them as the size of the thing rather than a constant.
 
 ## What is in here
 
-The root holds the two files you start from: `fakeshell.py`, the emulator
+The root holds the two starting files: `fakeshell.py`, the emulator
 (`import fakeshell` from the repository directory), and `persona.py`, which
 says who the box is. The other modules are in `lib/`, the measured data and
 its archives in `data/`, the suites in `tests/`, and the two runnable
@@ -194,7 +194,7 @@ import path itself, so nothing needs installing.
 | `lib/netbase.py` | 559 | `/etc/services`, protocols, rpc, ethertypes — whole files, not samples |
 | `lib/tzdb.py` | 536 | Timezone data |
 | `lib/skeldb.py` | 29 | `/etc/skel` |
-| `persona.py` | 64 | Who the box is — hostname, addresses, disks, accounts, the workload. Change it before you deploy |
+| `persona.py` | 64 | Who the box is — hostname, addresses, disks, accounts, the workload. Change it before deploying |
 | `lib/adminlog.py` | 492 | The admins' logins: one schedule behind `last`, `w`, auth.log, syslog and every `.bash_history` |
 | `lib/pysim.py` | 5,648 | Enough Python for the one-liners attackers run, with Python's own errors |
 | `data/` | — | What the box *is*, measured on a real Debian 13 cloud VM: every package's file list, dpkg's database, conffiles, the CA store, kernels, udev rules, man pages, the package history |
@@ -216,7 +216,7 @@ python3 -W ignore tests/difftest.py  # just one
 
 - [docs/design.md](docs/design.md) — why self-consistency is the design rule,
   with the concrete cases, and what the emulated box actually is.
-- [docs/embedding.md](docs/embedding.md) — using `fakeshell.Shell` in your own
+- [docs/embedding.md](docs/embedding.md) — using `fakeshell.Shell` in a
   listener: the constructor, the VFS and threading contract, persistence
   across reconnects, the log stream, and the deployment warnings.
 - [docs/testing.md](docs/testing.md) — running the suites, why CI uses a
@@ -225,23 +225,23 @@ python3 -W ignore tests/difftest.py  # just one
 - [CHANGELOG.md](CHANGELOG.md) — what changed between releases, and why.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — the bar a patch has to clear.
 
-## Before you deploy it
+## Before deploying it
 
 Both of these are repeated in [docs/embedding.md](docs/embedding.md), because
 they are the two things most likely to be skipped and most expensive to skip.
 
 - **The persona is generic here.** A plain hostname, an `example.net` FQDN, a
-  plausible but invented site — all of it in `persona.py`. If you deploy it unchanged, its fingerprint is the same as
-  everybody else's who did. Change the hostname, the domain, the package set
+  plausible but invented site — all of it in `persona.py`. Deployed unchanged, its fingerprint is the same as
+  every other unchanged deployment. Change the hostname, the domain, the package set
   and the file tree.
 - **A published emulator is a detectable emulator.** The quirks the suites
   pin down are, from the other side, a signature. That is the cost of
   publishing this, and it is worth being clear-eyed that the cost is real.
 
 `fakeshell` is only the shell. Wiring it to a network listener, capturing what
-arrives, and containing the host are all yours — and the containment is the
-part to take seriously. This code assumes it runs on a machine you have
-already decided you are willing to lose.
+arrives, and containing the host are the embedder's job — and the containment is the
+part to take seriously. This code assumes it runs on a machine already
+accepted as expendable.
 
 ## Provenance
 
