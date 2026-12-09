@@ -214,6 +214,13 @@ def main():
              r"\[(\d\d/[A-Z][a-z]{2}/\d{4}:\d\d:\d\d:\d\d) ", "%d/%b/%Y:%H:%M:%S"),
             ("/var/log/dpkg.log", r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)",
              "%Y-%m-%d %H:%M:%S")):
+        if run(s, "stat -c %%s %s" % log).strip() == "0":
+            # Rotated with nothing logged since (dpkg.log in a month with
+            # no install yet): logrotate's `create` set the mtime.
+            check("%s is empty only since its rotation" % log,
+                  mtime(log + ".1") <= mtime(log) <= now + 60,
+                  "mtime %s" % time.strftime("%F %T", time.localtime(mtime(log))))
+            continue
         line = run(s, "tail -1 %s" % log).strip()
         m = re.search(pat, line)
         if not m:
@@ -392,7 +399,10 @@ def main():
               "%s vs boot" % stamp)
 
     # ---- package install dates sit between the kernel build and now
-    dp = run(s, "tail -1 /var/log/dpkg.log")
+    # The live log is empty in a month with no install yet: its newest
+    # entry is then the last one before the rotation.
+    dp = (run(s, "tail -1 /var/log/dpkg.log").strip()
+          or run(s, "tail -1 /var/log/dpkg.log.1").strip())
     m = re.search(r"^(\d{4}-\d\d-\d\d)", dp)
     check("dpkg.log's last entry predates now",
           m and time.mktime(time.strptime(m.group(1), "%Y-%m-%d")) < now, dp[:60])
