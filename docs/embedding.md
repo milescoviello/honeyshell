@@ -1,10 +1,10 @@
 # Embedding it
 
 `fakeshell` is only the shell. Wiring it to a network listener, capturing what
-arrives, and containing the host are all yours. Read
-["Before you deploy it"](#before-you-deploy-it) at the bottom first — it is at
-the bottom because it is what you should still be thinking about after you
-have finished reading, not because it is optional.
+arrives, and containing the host are the embedder's job. Read
+["Before deploying it"](#before-deploying-it) at the bottom first — it is at
+the bottom because it is what should still be on the reader's mind after
+finishing, not because it is optional.
 
 ## The smallest thing that works
 
@@ -39,7 +39,7 @@ Shell(vfs=None, log=None, download=None, user="root", peer=None,
   ..., "path": "/abs/path"}` makes the emulator write the *real* fetched bytes
   into the VFS. That matters more than it sounds: droppers are staged, so the
   file just downloaded is usually a small shell stager the attacker then
-  executes, and if you only kept a truncated head, running it loses the
+  executes, and keeping only a truncated head means running it loses the
   second-stage URL. Return `None` and the emulator fabricates a plausible ELF
   of a plausible size, which is enough to keep the session going and captures
   nothing.
@@ -57,7 +57,7 @@ Shell(vfs=None, log=None, download=None, user="root", peer=None,
   and a lost opportunity, since an attacker's own tooling often reads
   `$SSH_CONNECTION` to learn which address it came in on.
 - **`peer_fails`** — what this source got wrong on the way in, as
-  `(timestamp, username, invalid_user, client_port)` tuples from your SSH
+  `(timestamp, username, invalid_user, client_port)` tuples from the SSH
   layer. They are written into `/var/log/btmp` and `/var/log/auth.log`, so
   `lastb` and `grep "Failed password"` agree with what actually happened at
   the door. Without them, a box that refused this caller 320 times before
@@ -85,12 +85,12 @@ Two attributes the listener owns:
   them.
 
 There is no prompt renderer here. `PS1` is an ordinary shell variable; drawing
-the prompt, echoing input and framing the session belong to your listener.
+the prompt, echoing input and framing the session belong to the listener.
 
 ## The VFS and threading
 
 One `VFS` can be shared by several `Shell`s on several threads — which is what
-an SSH connection carrying multiple channels gives you. Construction is
+an SSH connection carrying multiple channels produces. Construction is
 serialised on a lock held by the VFS, and the node table is snapshotted before
 it is walked.
 
@@ -105,7 +105,7 @@ figure drifted upward with nobody having written anything.
 
 The contract, then: share one `VFS` across the channels of one connection,
 give a different source address a different `VFS`, and do not reach into
-`vfs.nodes` from your own threads.
+`vfs.nodes` from other threads.
 
 ## Persistence across reconnects
 
@@ -129,20 +129,20 @@ of the reload — which was the bug that made a plain write less durable than a
 
 ## Containment
 
-This code assumes it runs on a machine you have already decided you are
-willing to lose. Nothing in here executes anything: no `subprocess`, no
+This code assumes it runs on a machine already accepted as
+expendable. Nothing in here executes anything: no `subprocess`, no
 `exec`, no shell, and the fetched bytes of a payload are written into a Python
-dict, not onto your disk, unless your own `download` or `store` callable puts
+dict, not onto disk, unless the embedder's `download` or `store` callable puts
 them there. That is the emulator's whole safety story, and it stops at the
 edge of this module — the listener, the payload store, and whatever network
-the box can reach are yours to isolate.
+the box can reach are the embedder's to isolate.
 
-## Before you deploy it
+## Before deploying it
 
 - **The persona is generic here.** A plain hostname, an `example.net` FQDN, a
   plausible but invented site — all of it in `persona.py`, beside
-  `fakeshell.py`. If you deploy it unchanged, its fingerprint is the same as
-  everybody else's who did. Change the hostname, the domain, the package set
+  `fakeshell.py`. Deployed unchanged, its fingerprint is the same as
+  every other unchanged deployment. Change the hostname, the domain, the package set
   and the file tree.
 - **A published emulator is a detectable emulator.** The quirks the suites
   pin down are, from the other side, a signature. That is the cost of
