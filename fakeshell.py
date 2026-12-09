@@ -15752,6 +15752,59 @@ class VFS:
             return rb + (t - X.VM_ROOT_BIRTH)
         return t
 
+    #: Files a timer's service rewrites each time it fires, and how long
+    #: after the firing: unattended-upgrade's three stamps trail
+    #: apt-daily-upgrade's own.
+    _TIMER_TOUCHES = {
+        "/var/lib/apt/daily_lock": ("apt-daily-upgrade.timer", 0.09),
+        "/var/lib/apt/periodic/unattended-upgrades-stamp":
+            ("apt-daily-upgrade.timer", 1.27),
+        "/var/lib/apt/periodic/upgrade-stamp":
+            ("apt-daily-upgrade.timer", 1.27),
+    }
+
+    @classmethod
+    def _stamp_of(cls, path):
+        """(timer, delay) for a file a timer rewrites when it fires."""
+        if path.startswith("/var/lib/systemd/timers/stamp-"):
+            return path.rsplit("/", 1)[1][6:], 0.0
+        return cls._TIMER_TOUCHES.get(path)
+
+    @staticmethod
+    def _timer_fired(timer):
+        """When a shipped timer last fired, as list-timers reports it; one
+        that has not fired since the boot ran at the boot, as Persistent=
+        catches it up."""
+        per = Shell._TIMER_PERIOD.get(timer)
+        if not per:
+            return None
+        last, _nxt = Shell._timer_schedule(
+            None, per, None, Shell._TIMER_ANCHOR.get(timer))
+        return last if last is not None else BOOT_TS + 61.3
+
+    def refresh_timer_stamps(self):
+        """Rewrite each stamp whose timer has fired since it was written.
+
+        The stamps were dated once, when the filesystem was built, and
+        list-timers is worked out per command, so a session open across a
+        firing saw the two part: phpsessionclean fires at :09 and :39, and
+        at 15:10 list-timers said LAST 15:09:00 while its stamp still said
+        14:39:00. systemd rewrites the stamp at every firing, over whatever
+        a `touch` left there in between."""
+        stamps = getattr(self, "_stamps", None)
+        if not stamps:
+            return
+        with self._nodes_lock:
+            for path, wrote in stamps.items():
+                timer, delay = self._stamp_of(path)
+                t = self._timer_fired(timer)
+                if t is None or t + delay <= wrote:
+                    continue
+                stamps[path] = t = t + delay
+                n = self.nodes.get(path)
+                if n is not None and not n.is_dir and n.link is None:
+                    n.atime = n.mtime = n.ctime = t
+
     def _seed_varlib_extra(self):
         """VM 940's /var/lib beyond ours (refdiff 70, 78): MariaDB's own
         system tables -- /var/lib/mysql/mysql and sys were empty under a
@@ -15773,28 +15826,20 @@ class VFS:
             return m
         uids, gids = _ids("/etc/passwd"), _ids("/etc/group")
 
-        def _last(timer):
-            per = Shell._TIMER_PERIOD.get(timer)
-            if not per:
-                return None
-            last, _nxt = Shell._timer_schedule(
-                None, per, None, Shell._TIMER_ANCHOR.get(timer))
-            return last if last is not None else BOOT_TS + 61.3
-        upg = _last("apt-daily-upgrade.timer")
         runs = _apt_upgrade_runs()
         made = []
+        self._stamps = {}
         for path in sorted(X.ENTRIES):
             if path in self.nodes or os.path.dirname(path) not in self.nodes:
                 continue
             kind, mode, u, g, size, vmt, tgt = X.ENTRIES[path]
-            name = path.rsplit("/", 1)[1]
             mt = None
-            if path.startswith("/var/lib/systemd/timers/stamp-"):
-                mt = _last(name[6:])
-            elif path in ("/var/lib/apt/daily_lock",
-                          "/var/lib/apt/periodic/unattended-upgrades-stamp",
-                          "/var/lib/apt/periodic/upgrade-stamp") and upg:
-                mt = upg + {"daily_lock": 0.09}.get(name, 1.27)
+            stamp = self._stamp_of(path)
+            if stamp is not None:
+                mt = self._timer_fired(stamp[0])
+                if mt is not None:
+                    mt += stamp[1]
+                    self._stamps[path] = mt
             elif path == "/var/lib/systemd/random-seed":
                 mt = BOOT_TS + 2.4
             elif path == "/var/lib/systemd/timesync/clock":
@@ -35873,6 +35918,11 @@ class Shell:
             # The run saves, the night queue fills: /data keeps time.
             try:
                 self.rawfs.refresh_data_volume()
+            except Exception:                                  # noqa: BLE001
+                pass
+            # A timer that fired since the last command wrote its stamp.
+            try:
+                self.rawfs.refresh_timer_stamps()
             except Exception:                                  # noqa: BLE001
                 pass
             #: The active-job signature /proc was last built against.
