@@ -460,6 +460,36 @@ def t_system_running_and_state_filters():
     eq("unknown state", out(s, "systemctl list-units --state=nonexistent --no-legend"), "")
 
 
+def t_a_stamp_follows_its_timer():
+    """A session open across a firing: list-timers moved on and the stamp
+    stayed where the filesystem was built. phpsessionclean fires at :09
+    and :39, so etcextratest went red whenever its run crossed one."""
+    real = fs.time.time
+    anchor = fs.Shell._TIMER_ANCHOR["phpsessionclean.timer"]
+    due = anchor + ((real() - anchor) // 1800 + 1) * 1800
+    fs.time.time = lambda: due - 5
+    try:
+        s = shell()
+        stamp = "/var/lib/systemd/timers/stamp-phpsessionclean.timer"
+        eq("before the firing the stamp is the last one",
+           out(s, "stat -c %Y " + stamp), str(int(due - 1800)))
+        out(s, "touch " + stamp)
+        fs.time.time = lambda: due + 25
+        eq("after it, the stamp is this firing, over the touch",
+           out(s, "stat -c %Y " + stamp), str(int(due)))
+        row = [ln for ln in out(s, "systemctl list-timers --all").splitlines()
+               if "phpsessionclean.timer" in ln]
+        check("...which is the LAST list-timers shows",
+              bool(row) and fs.time.strftime(
+                  "%H:%M:%S", fs.time.gmtime(due)) in row[0].split("UTC")[1],
+              row)
+        eq("upgrade-stamp has not moved: apt-daily-upgrade did not fire",
+           out(s, "stat -c %Y /var/lib/apt/periodic/upgrade-stamp"),
+           str(int(fs.VFS._timer_fired("apt-daily-upgrade.timer") + 1.27)))
+    finally:
+        fs.time.time = real
+
+
 TESTS = [t_system_running_and_state_filters, t_list_timers_agrees_with_the_unit_files,
          t_no_unit_gets_a_second_suffix, t_services_are_unaffected,
          t_the_targets_a_booted_box_has_are_active,
@@ -475,7 +505,8 @@ TESTS = [t_system_running_and_state_filters, t_list_timers_agrees_with_the_unit_
          t_enable_uses_the_units_own_wants_directory,
          t_a_service_still_goes_to_multi_user, t_systemd_run_exists,
          t_a_user_unit_is_persistence_too,
-         t_a_user_unit_directory_is_in_the_table]
+         t_a_user_unit_directory_is_in_the_table,
+         t_a_stamp_follows_its_timer]
 
 
 def main():
