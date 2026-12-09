@@ -168,8 +168,8 @@ check("dpkg.log's final state matches dpkg -l",
 check("...and the kernels it removed are dpkg's rc ones",
       sorted(gone.items()), sorted(removed.items()))
 check("dpkg.log carries the real upgrade sequence",
-      "startup archives unpack" in t("cat /var/log/dpkg.log")
-      and "startup packages configure" in t("cat /var/log/dpkg.log"), True,
+      "startup archives unpack" in whole("/var/log/dpkg.log")
+      and "startup packages configure" in whole("/var/log/dpkg.log"), True,
       "measured on the guest; ours had only `status installed` lines")
 
 # ---- the timer ran on the days nothing happened, too
