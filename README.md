@@ -5,6 +5,8 @@ it answers the way a real Debian 13 server would, from a simulated machine that
 lives entirely in memory. Nothing the attacker types ever runs on the
 host.
 
+Project page: [milescoviello.com/projects/honeyshell](https://milescoviello.com/projects/honeyshell/)
+
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 [![suites: 346](https://img.shields.io/badge/suites-346-brightgreen.svg)](SUITES.md)
 [![known failures: 0](https://img.shields.io/badge/known%20failures-0-brightgreen.svg)](docs/testing.md#known-failures)
